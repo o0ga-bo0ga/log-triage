@@ -19,7 +19,8 @@ from pydantic import BaseModel
 from log_triage.classifier import ClassifyResult, classify
 from log_triage.fix_suggestor import SuggestResult, suggest
 from log_triage.parser import parse_log
-from log_triage.schemas import ParseResult, TriageReport
+from log_triage.schemas import ParseResult, Severity, TriageReport
+from log_triage.severity import USER_FACING_SERVICE, measure_severity
 from log_triage.validation import check_chain_order
 
 
@@ -28,6 +29,7 @@ class TriageState(BaseModel):
 
     log_text: str = ""  # the only input
     parsed: ParseResult | None = None
+    severity: Severity | None = None
     classified: ClassifyResult | None = None
     suggested: SuggestResult | None = None
     report: TriageReport | None = None
@@ -42,6 +44,8 @@ def caveats(state: TriageState) -> list[str]:
         total = unparsed + len(state.parsed.events)
         reasons = ", ".join(f"{r} {n}" for r, n in sorted(Counter(u.reason for u in state.parsed.unparsed).items()))
         notes.append(f"{unparsed} of {total} log lines could not be parsed and were not analysed ({reasons}).")
+    if state.severity is None:
+        notes.append(f"Severity unknown: the log has no {USER_FACING_SERVICE} requests to measure user impact from.")
     if state.classified.attempts > 1:
         notes.append(f"The diagnosis needed {state.classified.attempts} attempts before it passed validation.")
     suggested = state.suggested
@@ -59,6 +63,7 @@ class TriageFlow(Flow[TriageState]):
     @start()
     def parse(self) -> None:
         self.state.parsed = parse_log(self.state.log_text)
+        self.state.severity = measure_severity(self.state.parsed)
 
     @listen(parse)
     def classify_incident(self) -> None:
@@ -83,6 +88,7 @@ class TriageFlow(Flow[TriageState]):
         assert self.state.suggested is not None
         self.state.report = TriageReport(
             incident=self.state.classified.incident,
+            severity=self.state.severity,
             plan=self.state.suggested.plan,
             caveats=caveats(self.state),
             model_id=self.state.classified.model_id,

@@ -18,7 +18,6 @@ def incident(status: str = "identified") -> ClassifiedIncident:
     ]
     return ClassifiedIncident(
         status=status,
-        severity="high",
         category="db_slowdown",
         root_cause_candidates=candidates,
         confidence=0.8,

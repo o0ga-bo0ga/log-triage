@@ -16,7 +16,6 @@ def scenario(category: str = "db_slowdown", difficulty: str = "hard", seed: int 
 def incident(*candidates: RootCauseCandidate) -> ClassifiedIncident:
     return ClassifiedIncident(
         status="identified" if candidates else "insufficient_evidence",
-        severity="high",
         category="db_slowdown",
         root_cause_candidates=list(candidates),
         confidence=0.7,

@@ -73,7 +73,7 @@ def plan_guardrail(incident: ClassifiedIncident, events: list[LogEvent]):  # typ
         try:
             plan = _parse(output.raw)
             # Reuse TriageReport's rules (a guess gets no remedy) instead of restating them here.
-            TriageReport(incident=incident, plan=plan, caveats=[], model_id="")
+            TriageReport(incident=incident, severity=None, plan=plan, caveats=[], model_id="")
         except (ValueError, ValidationError) as e:
             return False, f"The answer is not a valid FixPlan for this incident: {e}"
         problems = check_plan(plan, events)

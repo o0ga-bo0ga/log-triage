@@ -15,7 +15,6 @@ EVENTS: list[LogEvent] = parse_log(LOG).events
 def incident(*candidates: RootCauseCandidate) -> ClassifiedIncident:
     return ClassifiedIncident(
         status="identified",
-        severity="high",
         category="db_slowdown",
         root_cause_candidates=list(candidates),
         confidence=0.8,
@@ -87,7 +86,6 @@ def test_every_problem_is_reported_not_just_the_first() -> None:
 def test_incident_without_candidates_has_nothing_to_check() -> None:
     insufficient = ClassifiedIncident(
         status="insufficient_evidence",
-        severity="low",
         category="unknown",
         root_cause_candidates=[],
         confidence=0.1,

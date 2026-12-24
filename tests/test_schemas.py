@@ -27,7 +27,6 @@ def incident(status: str = "identified", candidates: list[RootCauseCandidate] | 
         candidates = [] if status == "insufficient_evidence" else [candidate()]
     return ClassifiedIncident(
         status=status,
-        severity="high",
         category="db_slowdown",
         root_cause_candidates=candidates,
         confidence=0.7,
@@ -49,7 +48,7 @@ def plan(chain_length: int = 2, *steps: NextStep) -> FixPlan:
 
 
 def report(status: str, *steps: NextStep) -> TriageReport:
-    return TriageReport(incident=incident(status), plan=plan(2, *steps), caveats=[], model_id="m")
+    return TriageReport(incident=incident(status), severity="high", plan=plan(2, *steps), caveats=[], model_id="m")
 
 
 # ClassifiedIncident

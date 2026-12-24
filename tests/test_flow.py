@@ -18,7 +18,6 @@ LOG = """\
 
 INCIDENT = ClassifiedIncident(
     status="identified",
-    severity="high",
     category="db_slowdown",
     root_cause_candidates=[{"service": "main-db", "confidence": 0.8, "evidence_lines": [1], "symptom_lines": [2]}],
     confidence=0.8,
@@ -95,3 +94,13 @@ def test_a_failed_fix_plan_still_reports_the_diagnosis(agents: dict[str, object]
 def test_router_labels_are_not_method_names() -> None:
     # crewai treats labels and method names as one namespace: a clash loops forever or refuses to start
     assert not {"classified", "unclassified"} & set(dir(flow.TriageFlow))
+
+
+def test_severity_is_measured_from_the_log(agents: dict[str, object]) -> None:
+    report, _ = flow.triage(LOG + "2026-01-15T14:00:03.000Z frontend ERROR GET /cart responded 502\n")
+    assert report.severity == "critical" and not any("Severity unknown" in c for c in report.caveats)
+
+
+def test_severity_that_cannot_be_measured_is_a_caveat(agents: dict[str, object]) -> None:
+    report, _ = flow.triage(LOG)
+    assert report.severity is None and any(c.startswith("Severity unknown") for c in report.caveats)

@@ -127,7 +127,6 @@ class ClassifiedIncident(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     status: Status
-    severity: Severity  # always a best estimate: it comes from user impact, which is visible even if the cause is not
     category: Category
     root_cause_candidates: list[RootCauseCandidate] = Field(max_length=3)
     confidence: float = Field(ge=0, le=1)  # overall
@@ -195,11 +194,12 @@ class FixPlan(BaseModel):
 
 
 class TriageReport(BaseModel):
-    """The final report. Built by plain Python from the two agent outputs, so caveats and model_id are not model-writable."""
+    """The final report. Built by plain Python from the two agent outputs, so severity, caveats and model_id are not model-writable."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     incident: ClassifiedIncident
+    severity: Severity | None  # measured by code (severity.py); None when the log shows no user-facing requests
     plan: FixPlan | None  # None when the fix suggestor failed: the diagnosis is still worth reporting
     caveats: list[str]  # e.g. how many lines could not be parsed
     model_id: str

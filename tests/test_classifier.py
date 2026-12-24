@@ -15,7 +15,6 @@ EVENTS = parse_log(
 def answer(evidence: list[int], symptoms: list[int] | None = None) -> str:
     return ClassifiedIncident(
         status="identified",
-        severity="high",
         category="db_slowdown",
         root_cause_candidates=[
             {"service": "main-db", "confidence": 0.8, "evidence_lines": evidence, "symptom_lines": symptoms or []}

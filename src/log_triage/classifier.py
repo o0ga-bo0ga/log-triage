@@ -37,8 +37,6 @@ How to answer:
   - symptom_lines: line numbers logged by OTHER services that show its effect, e.g. "connection reset by <service>".
   Only cite line numbers that appear in the digest. Cite at least one line per candidate.
 - category: one of the listed fault types, or "unknown" if none fits.
-- severity: how many frontend user requests fail during the incident. critical >= 50%, high >= 30%,
-  medium >= 10%, otherwise low. Give your best estimate even when the cause is unclear.
 - confidence: 0 to 1, how sure you are of the top candidate overall.
 - limitations: what is missing, or what would make this certain.
 - summary: one or two sentences on what the issue is.
@@ -91,14 +89,14 @@ def incident_guardrail(events: list[LogEvent]):  # type: ignore[no-untyped-def]
 def build_crew(events: list[LogEvent]) -> Crew:
     agent = Agent(
         role="On-call incident triager",
-        goal="Find where an incident started, how bad it is, and what kind of failure it is, citing log lines",
+        goal="Find where an incident started and what kind of failure it is, citing log lines",
         backstory="You triage multi-service outages from log summaries and never present a guess as fact.",
         llm=build_llm(reasoning_effort=REASONING_EFFORT),
         max_rpm=1,  # one request a minute keeps a ~5,000 token call under Groq's 8,000 tokens per minute
     )
     task = Task(
         description=DESCRIPTION,
-        expected_output="A ClassifiedIncident: status, severity, category, ranked candidates with cited lines, "
+        expected_output="A ClassifiedIncident: status, category, ranked candidates with cited lines, "
         "confidence, limitations and summary.",
         agent=agent,
         output_pydantic=ClassifiedIncident,
