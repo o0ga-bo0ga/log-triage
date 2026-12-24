@@ -17,14 +17,15 @@ the code and explains it; the owner reviews, questions and decides.
 - The owner owns the design. Point out tradeoffs and recommend, but do not decide silently.
 - Discuss a design decision before it is recorded in a spec or ADR. Never decide silently.
 - Docs and specs may be edited by Claude once the owner has agreed the content in conversation.
-- Do not trust memory for CrewAI APIs or Groq model names; they change fast. Check the official docs or installed
+- Do not trust memory for CrewAI APIs or provider model names; they change fast. Check the official docs or installed
   package source and say when something is unverified.
 - Be honest about uncertainty. If the owner's approach is weaker than an alternative, say so with the reasoning.
 
 ## Stack
 
 - Python, CrewAI, Pydantic, python-dotenv, pytest
-- LLM: Groq, called through its OpenAI-compatible endpoint with CrewAI's native OpenAI provider (ADR 0002)
+- LLM: Gemini (Google AI Studio key) through CrewAI's native provider (ADR 0003). Groq stays selectable with
+  `LLM_PROVIDER=groq`, through its OpenAI-compatible endpoint (ADR 0002)
 - Observability tool: undecided (see ROADMAP step 7)
 
 ## Layout

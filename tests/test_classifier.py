@@ -54,6 +54,7 @@ def test_a_non_answer_or_wrong_shape_fails(raw: str) -> None:
 
 
 def test_the_task_is_wired_with_the_guardrail_and_retries(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LLM_PROVIDER", "groq")
     monkeypatch.setenv("GROQ_API_KEY", "test-key")
     [task] = build_crew(EVENTS).tasks
     assert task.output_pydantic is ClassifiedIncident

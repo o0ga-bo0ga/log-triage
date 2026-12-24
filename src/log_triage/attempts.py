@@ -14,7 +14,11 @@ from crewai import Crew, CrewOutput
 
 # Rejections a second attempt can fix: the provider found the output's shape wrong, or our guardrail found a problem.
 # Anything else (bad key, network, rate limit after the client's own retries) would only fail again.
-RETRYABLE = ("json_validate_failed", "guardrail validation")
+RETRYABLE = (
+    "json_validate_failed",  # Groq
+    "Failed to validate structured output",  # crewai's Gemini provider, which checks the shape itself
+    "guardrail validation",  # ours
+)
 MAX_FEEDBACK_CHARS = 2000  # a provider error can quote a whole truncated answer; the model needs the reason, not that
 
 

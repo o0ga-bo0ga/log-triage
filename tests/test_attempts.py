@@ -29,6 +29,11 @@ def test_success_first_time_needs_no_feedback() -> None:
     assert seen == [{"digest": "d", "feedback": ""}]
 
 
+def test_a_wrong_shape_from_gemini_is_retried() -> None:
+    result, _ = run([ValueError("Failed to validate structured output with model FixPlan: too long"), "ok"])
+    assert result.output == "ok" and result.attempts == 2
+
+
 def test_a_provider_schema_rejection_is_retried_with_the_reason() -> None:
     result, seen = run([Exception("400 json_validate_failed: maxItems: got 10, want 8"), "ok"])
     assert result.output == "ok" and result.attempts == 2

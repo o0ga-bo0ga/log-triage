@@ -22,6 +22,8 @@ from log_triage.schemas import ClassifiedIncident, LogEvent, ParseResult
 from log_triage.validation import check_incident
 
 MAX_RETRIES = 2  # 3 attempts in all; each is about 5,000 tokens against Groq's free 8,000 per minute
+# Set explicitly because defaults differ: medium on Groq's gpt-oss, minimal on Gemini Flash-Lite.
+REASONING_EFFORT = "medium"
 
 DESCRIPTION = """\
 Below is a digest of a log window from several services. Work out what is wrong.
@@ -91,7 +93,7 @@ def build_crew(events: list[LogEvent]) -> Crew:
         role="On-call incident triager",
         goal="Find where an incident started, how bad it is, and what kind of failure it is, citing log lines",
         backstory="You triage multi-service outages from log summaries and never present a guess as fact.",
-        llm=build_llm(),
+        llm=build_llm(reasoning_effort=REASONING_EFFORT),
         max_rpm=1,  # one request a minute keeps a ~5,000 token call under Groq's 8,000 tokens per minute
     )
     task = Task(

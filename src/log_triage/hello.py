@@ -1,4 +1,4 @@
-"""Step 1: smallest possible crew (one agent, one task) to prove Groq works through CrewAI."""
+"""Step 1: smallest possible crew (one agent, one task) to prove the LLM works through CrewAI."""
 
 from crewai import Agent, Crew, Task
 from dotenv import load_dotenv

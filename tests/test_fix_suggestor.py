@@ -63,6 +63,7 @@ def test_a_step_addressing_a_missing_link_fails() -> None:
 
 
 def test_the_task_is_wired_with_the_guardrail_and_retries(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LLM_PROVIDER", "groq")
     monkeypatch.setenv("GROQ_API_KEY", "test-key")
     [task] = build_crew(incident(), EVENTS).tasks
     assert task.output_pydantic is FixPlan
@@ -76,6 +77,7 @@ def test_the_prompt_states_the_same_limits_as_the_schema() -> None:
 
 
 def test_the_suggestor_runs_with_its_own_reasoning_effort(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LLM_PROVIDER", "groq")
     monkeypatch.setenv("GROQ_API_KEY", "test-key")
     [agent] = build_crew(incident(), EVENTS).agents
     assert agent.llm.reasoning_effort == REASONING_EFFORT
