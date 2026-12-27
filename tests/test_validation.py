@@ -1,6 +1,6 @@
 from log_triage.parser import parse_log
 from log_triage.schemas import ChainLink, ClassifiedIncident, FixPlan, LogEvent, NextStep, RootCauseCandidate
-from log_triage.validation import check_chain_order, check_incident, check_plan
+from log_triage.validation import check_chain_order, check_incident, check_plan, refile_own_lines
 
 # Line 3 is blank, so the parser rejects it: the numbering has a gap a model could trip over.
 LOG = """\
@@ -67,6 +67,22 @@ def test_a_symptom_line_must_still_exist() -> None:
 def test_a_symptom_line_from_the_candidate_itself_is_misfiled() -> None:
     [problem] = check_incident(incident(candidate("main-db", 1, symptoms=(4,))), EVENTS)  # line 4 is main-db's own
     assert problem.kind == "wrong_service" and "move it to evidence_lines" in problem.message
+
+
+def test_a_misfiled_line_is_moved_and_reported() -> None:
+    fixed, moved = refile_own_lines(incident(candidate("main-db", 1, symptoms=(4, 2))), EVENTS)
+    assert fixed.root_cause_candidates == [candidate("main-db", 1, 4, symptoms=(2,))]
+    assert moved == [4] and check_incident(fixed, EVENTS) == []
+
+
+def test_a_line_already_in_evidence_is_not_repeated() -> None:
+    fixed, _ = refile_own_lines(incident(candidate("main-db", 4, symptoms=(4,))), EVENTS)
+    assert fixed.root_cause_candidates == [candidate("main-db", 4)]
+
+
+def test_problems_that_would_need_a_guess_are_left_for_the_model() -> None:
+    wrong = incident(candidate("main-db", 2, 999, symptoms=(3,)))  # another service's line, and two that do not exist
+    assert refile_own_lines(wrong, EVENTS) == (wrong, [])
 
 
 def test_a_service_that_is_not_in_the_log_is_unknown() -> None:

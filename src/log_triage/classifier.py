@@ -20,7 +20,7 @@ from log_triage.llm import build_llm, model_id
 from log_triage.parser import parse_log
 from log_triage.schemas import ClassifiedIncident, LogEvent, ParseResult
 from log_triage.service_map import ServiceMap, render_service_map
-from log_triage.validation import check_incident
+from log_triage.validation import check_incident, refile_own_lines
 
 MAX_RETRIES = 2  # 3 attempts in all; each is about 5,000 tokens against Groq's free 8,000 per minute
 # Set explicitly because defaults differ: medium on Groq's gpt-oss, minimal on Gemini Flash-Lite.
@@ -67,6 +67,7 @@ class ClassifyResult(BaseModel):
     model_id: str
     total_tokens: int | None  # None when the run failed, because crewai raises before reporting usage
     attempts: int  # more than 1 means the answer was rejected and retried
+    moved_lines: list[int] = []  # cited lines that code moved from symptoms to evidence (refile_own_lines)
 
 
 def _parse(raw: str) -> ClassifiedIncident:
@@ -86,7 +87,9 @@ def incident_guardrail(events: list[LogEvent]):  # type: ignore[no-untyped-def]
             incident = _parse(output.raw)
         except (ValueError, ValidationError) as e:
             return False, f"The answer is not a valid ClassifiedIncident: {e}"
-        problems = check_incident(incident, events)
+        # Only answers that are still wrong after refiling are worth a retry. classify() does the actual refiling, so
+        # that it can report which lines were moved.
+        problems = check_incident(refile_own_lines(incident, events)[0], events)
         if problems:
             listed = "\n".join(f"- {p.location}: {p.message}" for p in problems)
             return False, f"Fix these citation problems:\n{listed}"
@@ -127,7 +130,15 @@ def classify(result: ParseResult, service_map: ServiceMap | None = None) -> Clas
     if not isinstance(incident, ClassifiedIncident):  # structured output can be dropped silently; never assume it
         return failed.model_copy(update={"error": "no structured output"})
     tokens = run.output.token_usage.total_tokens  # the successful attempt only; failed attempts' usage is lost
-    return ClassifyResult(incident=incident, error=None, model_id=model_id(), total_tokens=tokens, attempts=run.attempts)
+    incident, moved = refile_own_lines(incident, result.events)
+    return ClassifyResult(
+        incident=incident,
+        error=None,
+        model_id=model_id(),
+        total_tokens=tokens,
+        attempts=run.attempts,
+        moved_lines=moved,
+    )
 
 
 if __name__ == "__main__":

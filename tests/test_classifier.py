@@ -35,6 +35,11 @@ def test_a_correct_answer_passes_as_json_text() -> None:
     assert ClassifiedIncident.model_validate_json(value).root_cause_candidates[0].service == "main-db"
 
 
+def test_a_line_code_can_refile_is_not_worth_a_retry() -> None:
+    ok, _ = run(answer([], [1, 2]))  # line 1 is main-db's own
+    assert ok
+
+
 def test_json_wrapped_in_fences_and_prose_still_parses() -> None:
     ok, _ = run(f"Here is my answer:\n```json\n{answer([1])}\n```")
     assert ok

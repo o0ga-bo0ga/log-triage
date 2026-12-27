@@ -51,6 +51,9 @@ def caveats(state: TriageState) -> list[str]:
         notes.append(f"Severity unknown: the log has no {USER_FACING_SERVICE} requests to measure user impact from.")
     if state.classified.attempts > 1:
         notes.append(f"The diagnosis needed {state.classified.attempts} attempts before it passed validation.")
+    if state.classified.moved_lines:
+        listed = ", ".join(str(n) for n in state.classified.moved_lines)
+        notes.append(f"Cited lines moved from symptoms to evidence, because the suspected service logged them: {listed}.")
     suggested = state.suggested
     if suggested is not None and suggested.plan is None:
         notes.append(f"No fix plan: the fix suggestor failed after {suggested.attempts} attempts ({suggested.error}).")

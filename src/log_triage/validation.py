@@ -76,6 +76,25 @@ def check_incident(incident: ClassifiedIncident, events: list[LogEvent]) -> list
     return problems
 
 
+def refile_own_lines(incident: ClassifiedIncident, events: list[LogEvent]) -> tuple[ClassifiedIncident, list[int]]:
+    """Move symptom lines that a candidate logged itself to its evidence lines. Returns (incident, lines moved).
+
+    Safe to do in code because the log says whose line it is, so there is one right place for it. Every other problem
+    (a line that does not exist, another service's line given as evidence) would need a guess, so it goes back to the
+    model.
+    """
+    service_of = {e.line_number: e.service for e in events}
+    moved: list[int] = []
+    candidates = []
+    for c in incident.root_cause_candidates:
+        own = [n for n in c.symptom_lines if service_of.get(n) == c.service]
+        moved += own
+        evidence = list(dict.fromkeys([*c.evidence_lines, *own]))  # without repeats, in order
+        symptoms = [n for n in c.symptom_lines if n not in own]
+        candidates.append(c.model_copy(update={"evidence_lines": evidence, "symptom_lines": symptoms}))
+    return incident.model_copy(update={"root_cause_candidates": candidates}), moved
+
+
 def check_plan(plan: FixPlan, events: list[LogEvent]) -> list[Problem]:
     """Every link in the causal chain must be a real line from the service it names. Links are numbered from 1,
     the same numbering `addresses` uses."""

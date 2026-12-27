@@ -76,6 +76,14 @@ def test_retries_are_a_caveat(agents: dict[str, object]) -> None:
     assert any("needed 3 attempts" in c for c in report.caveats)
 
 
+def test_moved_lines_are_a_caveat(agents: dict[str, object]) -> None:
+    agents["classified"] = ClassifyResult(
+        incident=INCIDENT, error=None, model_id="m", total_tokens=10, attempts=1, moved_lines=[4]
+    )
+    report, _ = flow.triage(LOG)
+    assert any("moved from symptoms to evidence" in c and c.endswith(": 4.") for c in report.caveats)
+
+
 def test_no_diagnosis_means_no_report_and_no_fix_suggestion(agents: dict[str, object]) -> None:
     agents["classified"] = ClassifyResult(incident=None, error="gave up", model_id="m", total_tokens=None, attempts=3)
     report, state = flow.triage(LOG)
