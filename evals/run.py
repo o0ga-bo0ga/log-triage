@@ -87,13 +87,13 @@ class EvalRecord(BaseModel):
         return data
 
 
-def scenario_keys(seeds: int) -> list[ScenarioKey]:
+def scenario_keys(seeds: int, first_seed: int = FIRST_SEED) -> list[ScenarioKey]:
     """Every fault x difficulty for each seed, ordered so that stopping early still leaves a balanced sample:
     the first 8 cover all 8 faults and all 3 difficulties."""
     difficulties = list(PROFILES)
     return [
         (category, difficulties[(i + shift) % len(difficulties)], seed)
-        for seed in range(FIRST_SEED, FIRST_SEED + seeds)
+        for seed in range(first_seed, first_seed + seeds)
         for shift in range(len(difficulties))
         for i, category in enumerate(FAULTS)
     ]
@@ -185,6 +185,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Run the triage pipeline on the eval scenarios and save the results.")
     parser.add_argument("results", type=Path, help="JSON lines file to append to")
     parser.add_argument("--seeds", type=int, default=1, help="scenarios per fault x difficulty (1 = 24 runs)")
+    parser.add_argument("--first-seed", type=int, default=FIRST_SEED, help="a higher one gives unseen scenarios")
     parser.add_argument("--limit", type=int, help="only the first N scenarios")
     parser.add_argument("--vague", action="store_true", help="vaguer fault messages, otherwise the same scenarios")
     parser.add_argument("--false-lead", action="store_true", help="add a harmless problem before the real fault")
@@ -193,7 +194,7 @@ def main() -> None:
     load_dotenv()
     register_before_llm_call_hook(RequestGap())
     # Progress goes to stderr because CrewAI fills stdout with its own panels.
-    keys = scenario_keys(args.seeds)[: args.limit]
+    keys = scenario_keys(args.seeds, args.first_seed)[: args.limit]
     finished = run(
         args.results, keys, lambda line: print(line, file=sys.stderr), args.vague, args.false_lead, args.map
     )

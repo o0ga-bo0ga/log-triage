@@ -43,6 +43,11 @@ def test_one_seed_is_every_fault_at_every_difficulty_once() -> None:
     assert len(keys) == len(set(keys)) == 24
 
 
+def test_a_later_first_seed_gives_only_new_scenarios() -> None:
+    old, new = runner.scenario_keys(3), runner.scenario_keys(3, first_seed=104)
+    assert len(new) == 72 and not set(old) & set(new)
+
+
 def test_the_first_eight_are_already_balanced() -> None:
     first = runner.scenario_keys(1)[:8]
     assert {k[0] for k in first} == set(FAULTS)
