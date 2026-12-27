@@ -36,6 +36,11 @@ PATHS = ("checkout", "cart", "orders", "products", "account")
 # is unchanged and severity does not depend on difficulty.
 IMPACT_LEVELS = (0.05, 0.2, 0.4, 0.65)
 
+# A false lead (see _false_lead) starts this many minutes before the real fault, with a burst so it counts as an onset.
+FALSE_LEAD_MINUTES_BEFORE = (1.0, 3.0)
+FALSE_LEAD_BURST = 8  # WARN lines in the first 20 seconds
+FALSE_LEAD_WARN_PER_MIN = 4  # after that, about as quiet as the real origin in `hard`
+
 # Severity rubric: share of frontend requests that fail after the fault starts.
 # First threshold met wins; below all of them is "low".
 SEVERITY_THRESHOLDS = ((0.50, "critical"), (0.30, "high"), (0.10, "medium"))
@@ -91,6 +96,8 @@ class Labels:
     noise: float  # extra bad lines inserted, as a fraction of the log's size (0 = clean)
     expected_unparsed: dict[str, int]  # parser rejection reason -> number of injected lines
     vague: bool = False  # fault messages in vaguer words (faults.VAGUE_FAULTS)
+    false_lead_service: str | None = None  # shows a harmless problem before the real fault (see _false_lead)
+    false_lead_category: str | None = None
 
 
 @dataclass(frozen=True)
@@ -221,6 +228,36 @@ def _fault_events(
     return events, affected, error_count
 
 
+def _false_lead(
+    faults: dict[str, Fault], true_category: str, uninvolved: list[str], fault_start: datetime, end: datetime, key: str
+) -> tuple[list[Event], str, str]:
+    """A second service shows the warning signs of a different fault shortly BEFORE the real one, but nothing comes of
+    it: it logs no errors and no caller complains about it. Coming first is what makes it tempting; that every failing
+    caller points elsewhere is what makes it solvable. Returns (events, service, category).
+
+    Uses its own RNG, so the rest of the scenario is identical with or without the false lead.
+    """
+    rng = random.Random(f"{key}-false-lead")
+    options = [
+        (service, fault)
+        for fault in faults.values()
+        # An expired certificate always hurts callers, so it cannot be harmless.
+        if fault.category not in (true_category, "cert_expiry")
+        for service in fault.origins
+        if service in uninvolved
+    ]
+    service, fault = rng.choice(options)
+    start = _ms(fault_start - timedelta(minutes=rng.uniform(*FALSE_LEAD_MINUTES_BEFORE)))
+    events: list[Event] = []
+    for level, template in fault.lead_in:
+        events += _emit(rng, service, level, (template,), 1, start, start + timedelta(seconds=1), service)
+    burst_end = start + timedelta(seconds=20)
+    events += _emit(rng, service, "WARN", fault.origin_warn, FALSE_LEAD_BURST, start, burst_end, service)
+    count = _count(rng, FALSE_LEAD_WARN_PER_MIN, (end - burst_end).total_seconds() / 60)
+    events += _emit(rng, service, "WARN", fault.origin_warn, count, burst_end, end, service)
+    return events, service, fault.category
+
+
 NOISE_KINDS = ("stack_trace", "empty", "unknown_level", "bad_timestamp", "json", "truncated")
 UNKNOWN_LEVELS = ("WARNING", "FATAL", "DEBUG")
 
@@ -270,10 +307,14 @@ def _add_noise(lines: list[str], noise: float, scenario_id: str) -> tuple[list[s
     return noisy, dict(expected)
 
 
-def generate_scenario(category: str, difficulty: str, seed: int, noise: float = 0.0, vague: bool = False) -> Scenario:
+def generate_scenario(
+    category: str, difficulty: str, seed: int, noise: float = 0.0, vague: bool = False, false_lead: bool = False
+) -> Scenario:
     """Same arguments always yield identical logs and labels. noise > 0 adds unparseable lines (see _add_noise).
-    vague=True changes only the wording of the fault's messages: same times, services, levels and counts."""
-    fault = (VAGUE_FAULTS if vague else FAULTS)[category]
+    vague=True changes only the wording of the fault's messages: same times, services, levels and counts.
+    false_lead=True only adds lines (see _false_lead)."""
+    faults = VAGUE_FAULTS if vague else FAULTS
+    fault = faults[category]
     profile = PROFILES[difficulty]
     rng = random.Random(f"{category}-{difficulty}-{seed}")
 
@@ -295,9 +336,17 @@ def generate_scenario(category: str, difficulty: str, seed: int, noise: float = 
         # Same count as the origin's errors, so the two are exactly tied on loudness.
         events += _emit(rng, decoy, "ERROR", DECOY_ERRORS, origin_error_count, fault_start, end)
 
+    lead_service, lead_category = None, None
+    if false_lead:
+        uninvolved = [s for s in DEPENDENCIES if s not in affected and s != decoy]
+        key = f"{category}-{difficulty}-{seed}"
+        lead_events, lead_service, lead_category = _false_lead(faults, category, uninvolved, fault_start, end, key)
+        events += lead_events
+
     events.sort(key=lambda e: (e.ts, e.service))
     user_error_rate = round(_user_error_rate(events, fault_start), 3)
-    scenario_id = f"{category}-{difficulty}-s{seed}" + ("-vague" if vague else "") + ("-noisy" if noise else "")
+    scenario_id = f"{category}-{difficulty}-s{seed}"
+    scenario_id += "-vague" * vague + "-false-lead" * false_lead + ("-noisy" if noise else "")
     lines = [e.format() for e in events]
     expected_unparsed: dict[str, int] = {}
     if noise:
@@ -319,6 +368,8 @@ def generate_scenario(category: str, difficulty: str, seed: int, noise: float = 
         noise=noise,
         expected_unparsed=expected_unparsed,
         vague=vague,
+        false_lead_service=lead_service,
+        false_lead_category=lead_category,
     )
     return Scenario(labels=labels, lines=lines)
 
@@ -339,6 +390,7 @@ def main() -> None:
     parser.add_argument("--seeds", type=int, default=1, help="with --all: seeds 1..N per combination")
     parser.add_argument("--noise", type=float, default=0.0, help="fraction of extra unparseable lines, e.g. 0.01")
     parser.add_argument("--vague", action="store_true", help="fault messages in vaguer words")
+    parser.add_argument("--false-lead", action="store_true", help="add a harmless problem before the real fault")
     parser.add_argument("--out", type=Path, default=Path("data/sample_logs"))
     args = parser.parse_args()
 
@@ -350,7 +402,7 @@ def main() -> None:
         parser.error("give --category and --difficulty, or --all")
 
     for category, difficulty, seed in combos:
-        scenario = generate_scenario(category, difficulty, seed, args.noise, args.vague)
+        scenario = generate_scenario(category, difficulty, seed, args.noise, args.vague, args.false_lead)
         write_scenario(scenario, args.out)
         print(f"{scenario.labels.scenario_id}: {len(scenario.lines)} lines, root cause {scenario.labels.root_cause_service}")
 

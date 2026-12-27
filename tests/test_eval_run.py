@@ -114,5 +114,5 @@ def test_vague_and_plain_results_are_not_mixed(fake: FakeTriage, tmp_path: Path)
     keys = runner.scenario_keys(1)[:1]
     runner.run(path, keys, print, vague=True)
     assert ids(path) == ["db_slowdown-easy-s101-vague"]
-    with pytest.raises(ValueError, match="made with --vague"):
+    with pytest.raises(ValueError, match="other --vague/--false-lead options"):
         runner.run(path, keys, print)

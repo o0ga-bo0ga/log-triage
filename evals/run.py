@@ -5,6 +5,7 @@ It only collects. Scoring reads the saved file separately, so changing how we sc
     python -m evals.run evals/results/baseline.jsonl             # 24 scenarios: 8 faults x 3 difficulties
     python -m evals.run evals/results/baseline.jsonl --limit 2   # only the first 2 of them
     python -m evals.run evals/results/vague.jsonl --vague        # the same 24 with vaguer fault messages
+    python -m evals.run evals/results/lead.jsonl --false-lead    # the same 24 plus a harmless problem that came first
 
 One JSON line is written as each scenario finishes. Run the same command again to continue after a crash.
 """
@@ -118,20 +119,22 @@ def outside_failure(state: TriageState) -> str | None:
     return None
 
 
-def run(path: Path, keys: list[ScenarioKey], log: Callable[[str], None], vague: bool = False) -> bool:
+def run(
+    path: Path, keys: list[ScenarioKey], log: Callable[[str], None], vague: bool = False, false_lead: bool = False
+) -> bool:
     """Run every scenario not yet in the file. Returns False if it had to stop early."""
     records = load_records(path)
     versions = (model_id(), prompt_version())
     if any((r.model_id, r.prompt_version) != versions for r in records):
         raise ValueError(f"{path} was made with another model or prompt. Use a new file so results are not mixed.")
-    if any(r.labels.vague != vague for r in records):
-        raise ValueError(f"{path} was made with{'out' if vague else ''} --vague. Use a new file so results are not mixed.")
+    if any((r.labels.vague, r.labels.false_lead_service is not None) != (vague, false_lead) for r in records):
+        raise ValueError(f"{path} was made with other --vague/--false-lead options. Use a new file.")
     done = {r.scenario_id for r in records}
     code = code_version()
     path.parent.mkdir(parents=True, exist_ok=True)
 
     for n, key in enumerate(keys, start=1):
-        scenario = generate_scenario(*key, vague=vague)
+        scenario = generate_scenario(*key, vague=vague, false_lead=false_lead)
         scenario_id = scenario.labels.scenario_id
         if scenario_id in done:
             continue
@@ -169,12 +172,13 @@ def main() -> None:
     parser.add_argument("--seeds", type=int, default=1, help="scenarios per fault x difficulty (1 = 24 runs)")
     parser.add_argument("--limit", type=int, help="only the first N scenarios")
     parser.add_argument("--vague", action="store_true", help="vaguer fault messages, otherwise the same scenarios")
+    parser.add_argument("--false-lead", action="store_true", help="add a harmless problem before the real fault")
     args = parser.parse_args()
     load_dotenv()
     register_before_llm_call_hook(RequestGap())
     # Progress goes to stderr because CrewAI fills stdout with its own panels.
     keys = scenario_keys(args.seeds)[: args.limit]
-    finished = run(args.results, keys, lambda line: print(line, file=sys.stderr), args.vague)
+    finished = run(args.results, keys, lambda line: print(line, file=sys.stderr), args.vague, args.false_lead)
     sys.exit(0 if finished else 1)
 
 

@@ -35,7 +35,10 @@ class Score(BaseModel):
 
 def floor_guess(labels: Labels) -> str | None:
     """The no-LLM rule to beat: blame the service whose WARN/ERROR burst starts first."""
-    scenario = generate_scenario(labels.category, labels.difficulty, labels.seed, labels.noise, labels.vague)
+    false_lead = labels.false_lead_service is not None
+    scenario = generate_scenario(
+        labels.category, labels.difficulty, labels.seed, labels.noise, labels.vague, false_lead
+    )
     if scenario.labels != labels:
         raise ValueError(f"{labels.scenario_id}: the generator changed since this run, so its log cannot be rebuilt")
     first = build_digest(parse_log("\n".join(scenario.lines) + "\n")).services[0]  # sorted by onset, earliest first
@@ -96,9 +99,14 @@ def details(records: list[EvalRecord], scores: list[Score]) -> str:
         f"no fix plan: {sum(r.suggested is None or r.suggested.plan is None for r in records)}",
         f"per scenario: {sum(tokens) // len(tokens)} tokens (successful attempts only), "
         f"{sum(r.seconds for r in records) / len(records):.0f}s",
-        "",
-        "misses (said -> truth):",
     ]
+    led = [r for r in records if r.labels.false_lead_service and r.classified.incident]
+    if led:
+        named = [[c.service for c in r.classified.incident.root_cause_candidates] for r in led]
+        first = sum(names[:1] == [r.labels.false_lead_service] for names, r in zip(named, led))
+        listed = sum(r.labels.false_lead_service in names for names, r in zip(named, led))
+        lines.append(f"false lead: blamed first in {first} of {len(led)}, named as a candidate in {listed}")
+    lines += ["", "misses (said -> truth):"]
     for r, s in pairs:
         incident, truth = r.classified.incident, r.labels
         if incident is None:
