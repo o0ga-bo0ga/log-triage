@@ -1,5 +1,9 @@
-import pytest
+import socket
 
+import pytest
+from crewai import Agent, Crew, Task
+
+from log_triage import llm as llm_module
 from log_triage.llm import DEFAULT_MODELS, GEMINI_ATTEMPTS, MAX_COMPLETION_TOKENS, build_llm, model_id, provider
 
 PROVIDERS = sorted(DEFAULT_MODELS)
@@ -75,3 +79,18 @@ def test_the_output_cap_thinking_level_and_retries_reach_gemini() -> None:
     assert llm.thinking_config.thinking_level.value == "LOW"
     assert llm.client_params["http_options"].retry_options.attempts == GEMINI_ATTEMPTS
     assert build_llm().thinking_config.thinking_level is None  # provider default
+
+
+def test_the_time_limit_reaches_groq(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LLM_PROVIDER", "groq")
+    assert build_llm().timeout == llm_module.REQUEST_TIMEOUT_SECONDS
+
+
+def test_a_gemini_request_that_never_gets_an_answer_gives_up(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A real request to a local server that accepts the connection and then stays silent."""
+    monkeypatch.setattr(llm_module, "REQUEST_TIMEOUT_SECONDS", 0.2)
+    with socket.create_server(("127.0.0.1", 0)) as silent:
+        monkeypatch.setenv("GOOGLE_GEMINI_BASE_URL", f"http://127.0.0.1:{silent.getsockname()[1]}")
+        agent = Agent(role="r", goal="g", backstory="b", llm=build_llm())
+        with pytest.raises(Exception, match="timed out"):
+            Crew(agents=[agent], tasks=[Task(description="d", expected_output="e", agent=agent)]).kickoff()

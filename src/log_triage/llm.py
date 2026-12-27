@@ -17,6 +17,9 @@ GROQ_BASE_URL = "https://api.groq.com/openai/v1"
 MAX_COMPLETION_TOKENS = 8192
 # Gemini's client does not retry unless told to. Waits of 1, 2, 4 ... 32 seconds outlast a per-minute rate limit.
 GEMINI_ATTEMPTS = 7
+# Without a limit, one request that never got an answer kept a run waiting for over 4 minutes. A normal one takes
+# seconds. crewai's agent tries a timed-out request twice more, so a dead provider is reported after about 6 minutes.
+REQUEST_TIMEOUT_SECONDS = 120
 
 
 def provider() -> str:
@@ -62,7 +65,10 @@ def _build_gemini(temperature: float, reasoning_effort: str | None) -> LLM:
         # Gemini's name for reasoning effort. crewai does not translate reasoning_effort for this provider.
         thinking_config=types.ThinkingConfig(thinking_level=reasoning_effort),
         client_params={
-            "http_options": types.HttpOptions(retry_options=types.HttpRetryOptions(attempts=GEMINI_ATTEMPTS))
+            "http_options": types.HttpOptions(
+                timeout=int(REQUEST_TIMEOUT_SECONDS * 1000),  # milliseconds
+                retry_options=types.HttpRetryOptions(attempts=GEMINI_ATTEMPTS),
+            )
         },
     )
 
@@ -79,4 +85,5 @@ def _build_groq(temperature: float, reasoning_effort: str | None) -> LLM:
         temperature=temperature,
         max_completion_tokens=MAX_COMPLETION_TOKENS,
         reasoning_effort=reasoning_effort,
+        timeout=REQUEST_TIMEOUT_SECONDS,
     )
