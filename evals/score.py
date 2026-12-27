@@ -37,7 +37,7 @@ def floor_guess(labels: Labels) -> str | None:
     """The no-LLM rule to beat: blame the service whose WARN/ERROR burst starts first."""
     false_lead = labels.false_lead_service is not None
     scenario = generate_scenario(
-        labels.category, labels.difficulty, labels.seed, labels.noise, labels.vague, false_lead
+        labels.category, labels.difficulty, labels.seed, labels.noise, labels.vague, false_lead, labels.messy
     )
     if scenario.labels != labels:
         raise ValueError(f"{labels.scenario_id}: the generator changed since this run, so its log cannot be rebuilt")

@@ -10,7 +10,7 @@ import argparse
 import json
 import random
 from collections import Counter
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -40,6 +40,13 @@ IMPACT_LEVELS = (0.05, 0.2, 0.4, 0.65)
 FALSE_LEAD_MINUTES_BEFORE = (1.0, 3.0)
 FALSE_LEAD_BURST = 8  # WARN lines in the first 20 seconds
 FALSE_LEAD_WARN_PER_MIN = 4  # after that, about as quiet as the real origin in `hard`
+
+# Messy scenarios (see _messy): how often a direct caller leaves out who failed, and how often someone mentions the
+# false lead. Both are our choice, not measured from real logs.
+UNNAMED_CHANCE = 0.5  # per calling service, because one service logs in one style
+MENTION_CHANCE = 0.5  # per scenario
+MENTION_LINES = (2, 4)
+MENTION_WARNS = ("slow reply from {origin} ({slow}ms), retry succeeded",)
 
 # Severity rubric: share of frontend requests that fail after the fault starts.
 # First threshold met wins; below all of them is "low".
@@ -98,6 +105,9 @@ class Labels:
     vague: bool = False  # fault messages in vaguer words (faults.VAGUE_FAULTS)
     false_lead_service: str | None = None  # shows a harmless problem before the real fault (see _false_lead)
     false_lead_category: str | None = None
+    messy: bool = False  # complaints are less helpful (see _messy)
+    unnamed_by: list[str] = field(default_factory=list)  # direct callers that never say which service failed
+    false_lead_mentioned_by: str | None = None  # a service that logs a few harmless warnings naming the false lead
 
 
 @dataclass(frozen=True)
@@ -258,6 +268,28 @@ def _false_lead(
     return events, service, fault.category
 
 
+def _messy(
+    fault_events: list[Event], origin: str, lead_service: str, lead_start: datetime, end: datetime, key: str
+) -> tuple[list[Event], list[Event], list[str], str | None]:
+    """Make "who is being complained about" a weaker clue, as in real logs. Some direct callers say "upstream" instead
+    of naming the origin, and sometimes a caller of the false lead mentions it, for a problem that solved itself.
+    Returns (fault events reworded, extra events, callers that name nobody, the service mentioning the false lead).
+
+    Uses its own RNG, so everything else is identical to the plain false-lead scenario.
+    """
+    rng = random.Random(f"{key}-messy")
+    unnamed = [s for s, calls in DEPENDENCIES.items() if origin in calls and rng.random() < UNNAMED_CHANCE]
+    reworded = [
+        replace(e, message=e.message.replace(origin, "upstream")) if e.service in unnamed else e for e in fault_events
+    ]
+    if rng.random() >= MENTION_CHANCE:
+        return reworded, [], unnamed, None
+    mentioner = rng.choice([s for s, calls in DEPENDENCIES.items() if lead_service in calls])
+    count = rng.randint(*MENTION_LINES)
+    extra = _emit(rng, mentioner, "WARN", MENTION_WARNS, count, lead_start, end, lead_service)
+    return reworded, extra, unnamed, mentioner
+
+
 NOISE_KINDS = ("stack_trace", "empty", "unknown_level", "bad_timestamp", "json", "truncated")
 UNKNOWN_LEVELS = ("WARNING", "FATAL", "DEBUG")
 
@@ -308,11 +340,19 @@ def _add_noise(lines: list[str], noise: float, scenario_id: str) -> tuple[list[s
 
 
 def generate_scenario(
-    category: str, difficulty: str, seed: int, noise: float = 0.0, vague: bool = False, false_lead: bool = False
+    category: str,
+    difficulty: str,
+    seed: int,
+    noise: float = 0.0,
+    vague: bool = False,
+    false_lead: bool = False,
+    messy: bool = False,
 ) -> Scenario:
     """Same arguments always yield identical logs and labels. noise > 0 adds unparseable lines (see _add_noise).
     vague=True changes only the wording of the fault's messages: same times, services, levels and counts.
-    false_lead=True only adds lines (see _false_lead)."""
+    false_lead=True only adds lines (see _false_lead).
+    messy=True is a false-lead scenario with less helpful complaints (see _messy)."""
+    false_lead = false_lead or messy
     faults = VAGUE_FAULTS if vague else FAULTS
     fault = faults[category]
     profile = PROFILES[difficulty]
@@ -328,7 +368,6 @@ def generate_scenario(
 
     events = _baseline(rng, end)
     fault_events, affected, origin_error_count = _fault_events(rng, fault, profile, scale, origin, fault_start, end)
-    events += fault_events
 
     decoy = None
     if profile.has_decoy:
@@ -336,17 +375,22 @@ def generate_scenario(
         # Same count as the origin's errors, so the two are exactly tied on loudness.
         events += _emit(rng, decoy, "ERROR", DECOY_ERRORS, origin_error_count, fault_start, end)
 
-    lead_service, lead_category = None, None
+    lead_service, lead_category, unnamed, mentioner = None, None, [], None
     if false_lead:
         uninvolved = [s for s in DEPENDENCIES if s not in affected and s != decoy]
         key = f"{category}-{difficulty}-{seed}"
         lead_events, lead_service, lead_category = _false_lead(faults, category, uninvolved, fault_start, end, key)
         events += lead_events
+        if messy:
+            lead_start = min(e.ts for e in lead_events)
+            fault_events, extra, unnamed, mentioner = _messy(fault_events, origin, lead_service, lead_start, end, key)
+            events += extra
+    events += fault_events
 
     events.sort(key=lambda e: (e.ts, e.service))
     user_error_rate = round(_user_error_rate(events, fault_start), 3)
     scenario_id = f"{category}-{difficulty}-s{seed}"
-    scenario_id += "-vague" * vague + "-false-lead" * false_lead + ("-noisy" if noise else "")
+    scenario_id += "-vague" * vague + "-false-lead" * false_lead + "-messy" * messy + ("-noisy" if noise else "")
     lines = [e.format() for e in events]
     expected_unparsed: dict[str, int] = {}
     if noise:
@@ -370,6 +414,9 @@ def generate_scenario(
         vague=vague,
         false_lead_service=lead_service,
         false_lead_category=lead_category,
+        messy=messy,
+        unnamed_by=unnamed,
+        false_lead_mentioned_by=mentioner,
     )
     return Scenario(labels=labels, lines=lines)
 
@@ -391,6 +438,7 @@ def main() -> None:
     parser.add_argument("--noise", type=float, default=0.0, help="fraction of extra unparseable lines, e.g. 0.01")
     parser.add_argument("--vague", action="store_true", help="fault messages in vaguer words")
     parser.add_argument("--false-lead", action="store_true", help="add a harmless problem before the real fault")
+    parser.add_argument("--messy", action="store_true", help="a false lead, and complaints that often name nobody")
     parser.add_argument("--out", type=Path, default=Path("data/sample_logs"))
     args = parser.parse_args()
 
@@ -402,7 +450,7 @@ def main() -> None:
         parser.error("give --category and --difficulty, or --all")
 
     for category, difficulty, seed in combos:
-        scenario = generate_scenario(category, difficulty, seed, args.noise, args.vague, args.false_lead)
+        scenario = generate_scenario(category, difficulty, seed, args.noise, args.vague, args.false_lead, args.messy)
         write_scenario(scenario, args.out)
         print(f"{scenario.labels.scenario_id}: {len(scenario.lines)} lines, root cause {scenario.labels.root_cause_service}")
 
