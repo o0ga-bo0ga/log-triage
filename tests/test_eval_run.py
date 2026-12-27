@@ -9,6 +9,7 @@ from evals import run as runner
 from generator.faults import FAULTS
 from log_triage.classifier import ClassifyResult
 from log_triage.flow import TriageState
+from log_triage.service_map import ServiceMap
 
 
 class FakeTriage:
@@ -18,8 +19,9 @@ class FakeTriage:
         self.calls = 0
         self.errors: dict[int, str] = {}
 
-    def __call__(self, log_text: str) -> tuple[None, TriageState]:
+    def __call__(self, log_text: str, service_map: ServiceMap | None = None) -> tuple[None, TriageState]:
         self.calls += 1
+        self.service_map = service_map
         error = self.errors.get(self.calls, "guardrail validation failed")
         result = ClassifyResult(incident=None, error=error, model_id="m", total_tokens=None, attempts=3)
         return None, TriageState(log_text=log_text, classified=result)
@@ -72,7 +74,7 @@ def test_results_from_different_prompts_are_not_mixed(
     path = tmp_path / "r.jsonl"
     keys = runner.scenario_keys(1)[:1]
     runner.run(path, keys, print)
-    monkeypatch.setattr(runner, "prompt_version", lambda: "other")
+    monkeypatch.setattr(runner, "prompt_version", lambda with_map: "other")
     with pytest.raises(ValueError, match="another model or prompt"):
         runner.run(path, keys, print)
 
@@ -116,3 +118,13 @@ def test_vague_and_plain_results_are_not_mixed(fake: FakeTriage, tmp_path: Path)
     assert ids(path) == ["db_slowdown-easy-s101-vague"]
     with pytest.raises(ValueError, match="other --vague/--false-lead options"):
         runner.run(path, keys, print)
+
+
+def test_the_map_is_passed_on_recorded_and_not_mixed_with_runs_without_it(fake: FakeTriage, tmp_path: Path) -> None:
+    path = tmp_path / "r.jsonl"
+    keys = runner.scenario_keys(1)
+    runner.run(path, keys[:1], print, with_map=True)
+    assert fake.service_map == runner.SERVICE_MAP
+    assert runner.load_records(path)[0].service_map
+    with pytest.raises(ValueError, match="another model or prompt"):
+        runner.run(path, keys[:2], print)

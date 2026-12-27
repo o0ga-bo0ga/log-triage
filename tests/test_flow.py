@@ -41,7 +41,7 @@ def agents(monkeypatch: pytest.MonkeyPatch) -> dict[str, object]:
         "suggested": SuggestResult(plan=plan((1, "main-db"), (2, "api")), error=None, model_id="m", total_tokens=10, attempts=1),
         "calls": [],
     }
-    monkeypatch.setattr(flow, "classify", lambda parsed: fake["classified"])
+    monkeypatch.setattr(flow, "classify", lambda parsed, service_map: fake["classified"])
 
     def fake_suggest(incident: ClassifiedIncident, parsed: object) -> SuggestResult:
         fake["calls"].append("suggest")  # type: ignore[union-attr]

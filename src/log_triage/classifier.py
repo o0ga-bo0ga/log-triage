@@ -19,6 +19,7 @@ from log_triage.digest import build_digest, render
 from log_triage.llm import build_llm, model_id
 from log_triage.parser import parse_log
 from log_triage.schemas import ClassifiedIncident, LogEvent, ParseResult
+from log_triage.service_map import ServiceMap, render_service_map
 from log_triage.validation import check_incident
 
 MAX_RETRIES = 2  # 3 attempts in all; each is about 5,000 tokens against Groq's free 8,000 per minute
@@ -47,6 +48,14 @@ DIGEST:
 {digest}
 
 {feedback}
+"""
+
+# Goes in front of DESCRIPTION only when there is a map, so without one the prompt stays exactly the same.
+MAP_SECTION = """\
+SERVICE MAP, which service calls which. It may be incomplete. Trouble usually spreads from a service to the services
+that call it, directly or through others. A problem in a service that the failing ones never reach is probably separate.
+{service_map}
+
 """
 
 
@@ -86,7 +95,7 @@ def incident_guardrail(events: list[LogEvent]):  # type: ignore[no-untyped-def]
     return check
 
 
-def build_crew(events: list[LogEvent]) -> Crew:
+def build_crew(events: list[LogEvent], with_map: bool = False) -> Crew:
     agent = Agent(
         role="On-call incident triager",
         goal="Find where an incident started and what kind of failure it is, citing log lines",
@@ -95,7 +104,7 @@ def build_crew(events: list[LogEvent]) -> Crew:
         max_rpm=1,  # one request a minute keeps a ~5,000 token call under Groq's 8,000 tokens per minute
     )
     task = Task(
-        description=DESCRIPTION,
+        description=MAP_SECTION + DESCRIPTION if with_map else DESCRIPTION,
         expected_output="A ClassifiedIncident: status, category, ranked candidates with cited lines, "
         "confidence, limitations and summary.",
         agent=agent,
@@ -106,9 +115,11 @@ def build_crew(events: list[LogEvent]) -> Crew:
     return Crew(agents=[agent], tasks=[task])
 
 
-def classify(result: ParseResult) -> ClassifyResult:
-    digest = render(build_digest(result))
-    run = kickoff_with_retries(lambda: build_crew(result.events), {"digest": digest}, MAX_RETRIES + 1)
+def classify(result: ParseResult, service_map: ServiceMap | None = None) -> ClassifyResult:
+    inputs = {"digest": render(build_digest(result))}
+    if service_map:
+        inputs["service_map"] = render_service_map(service_map)
+    run = kickoff_with_retries(lambda: build_crew(result.events, bool(service_map)), inputs, MAX_RETRIES + 1)
     failed = ClassifyResult(incident=None, error=run.error, model_id=model_id(), total_tokens=None, attempts=run.attempts)
     if run.output is None:
         return failed

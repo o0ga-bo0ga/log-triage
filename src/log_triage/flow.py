@@ -7,6 +7,7 @@ kickoff() returns the TriageReport, or None when the classifier could not produc
 (attempts, tokens, errors) stays on flow.state for whoever needs it, e.g. the eval runner.
 """
 
+import argparse
 import sys
 from collections import Counter
 from pathlib import Path
@@ -20,6 +21,7 @@ from log_triage.classifier import ClassifyResult, classify
 from log_triage.fix_suggestor import SuggestResult, suggest
 from log_triage.parser import parse_log
 from log_triage.schemas import ParseResult, Severity, TriageReport
+from log_triage.service_map import ServiceMap, load_service_map
 from log_triage.severity import USER_FACING_SERVICE, measure_severity
 from log_triage.validation import check_chain_order
 
@@ -27,7 +29,8 @@ from log_triage.validation import check_chain_order
 class TriageState(BaseModel):
     """Everything one triage run produced. Every field has a default, as Flow state requires."""
 
-    log_text: str = ""  # the only input
+    log_text: str = ""  # input
+    service_map: ServiceMap | None = None  # optional input: which service calls which
     parsed: ParseResult | None = None
     severity: Severity | None = None
     classified: ClassifyResult | None = None
@@ -68,7 +71,7 @@ class TriageFlow(Flow[TriageState]):
     @listen(parse)
     def classify_incident(self) -> None:
         assert self.state.parsed is not None
-        self.state.classified = classify(self.state.parsed)
+        self.state.classified = classify(self.state.parsed, self.state.service_map)
 
     # Labels are events, not method names: a label equal to a method name makes crewai loop or refuse to start.
     @router(classify_incident)
@@ -100,23 +103,28 @@ class TriageFlow(Flow[TriageState]):
         return None  # the reason is on state.classified.error
 
 
-def triage(log_text: str) -> tuple[TriageReport | None, TriageState]:
+def triage(log_text: str, service_map: ServiceMap | None = None) -> tuple[TriageReport | None, TriageState]:
     """Run the whole pipeline on one log. Returns the report and the full state of the run."""
     flow = TriageFlow()
-    report = flow.kickoff(inputs={"log_text": log_text})
+    report = flow.kickoff(inputs={"log_text": log_text, "service_map": service_map})
     return report, flow.state
 
 
 if __name__ == "__main__":
-    # Triage one log: python -m log_triage.flow data/sample_logs/<scenario>.log [report.json]
+    # Triage one log: python -m log_triage.flow data/sample_logs/<scenario>.log [report.json] [--map services.json]
     # CrewAI prints its progress panels to stdout, so give a path to get the report as a clean JSON file.
+    parser = argparse.ArgumentParser(description="Triage one log file.")
+    parser.add_argument("log", type=Path)
+    parser.add_argument("report", type=Path, nargs="?", help="write the report here instead of printing it")
+    parser.add_argument("--map", type=Path, help='JSON file of who calls whom: {"frontend": ["api-gateway"]}')
+    args = parser.parse_args()
     load_dotenv()
-    report, state = triage(Path(sys.argv[1]).read_text())
+    report, state = triage(args.log.read_text(), load_service_map(args.map) if args.map else None)
     if report is None:
         print(f"No report: {state.classified.error if state.classified else 'nothing ran'}", file=sys.stderr)
         sys.exit(1)
-    if len(sys.argv) > 2:
-        Path(sys.argv[2]).write_text(report.model_dump_json(indent=2) + "\n")
-        print(f"Report written to {sys.argv[2]}")
+    if args.report:
+        args.report.write_text(report.model_dump_json(indent=2) + "\n")
+        print(f"Report written to {args.report}")
     else:
         print(report.model_dump_json(indent=2))

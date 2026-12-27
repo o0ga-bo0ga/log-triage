@@ -6,6 +6,7 @@ It only collects. Scoring reads the saved file separately, so changing how we sc
     python -m evals.run evals/results/baseline.jsonl --limit 2   # only the first 2 of them
     python -m evals.run evals/results/vague.jsonl --vague        # the same 24 with vaguer fault messages
     python -m evals.run evals/results/lead.jsonl --false-lead    # the same 24 plus a harmless problem that came first
+    python -m evals.run evals/results/map.jsonl --false-lead --map   # ... and tell the classifier who calls whom
 
 One JSON line is written as each scenario finishes. Run the same command again to continue after a crash.
 """
@@ -26,6 +27,7 @@ from pydantic import BaseModel, model_validator
 
 from generator.faults import FAULTS
 from generator.generate import PROFILES, Labels, generate_scenario
+from generator.topology import DEPENDENCIES
 from log_triage import classifier, fix_suggestor
 from log_triage.attempts import RETRYABLE
 from log_triage.classifier import ClassifyResult
@@ -33,6 +35,7 @@ from log_triage.fix_suggestor import SuggestResult
 from log_triage.flow import TriageState, triage
 from log_triage.llm import model_id
 from log_triage.schemas import Severity
+from log_triage.service_map import ServiceMap
 
 FIRST_SEED = 101  # the sample logs use seeds 1, 2, 3; evals never do, so prompts are not tuned on the test set
 
@@ -41,6 +44,10 @@ FIRST_SEED = 101  # the sample logs use seeds 1, 2, 3; evals never do, so prompt
 MIN_SECONDS_BETWEEN_REQUESTS = 6.0
 
 ScenarioKey = tuple[str, str, int]  # category, difficulty, seed
+
+
+# The true map of the made-up system, so --map measures the best case. A real one may be incomplete or out of date.
+SERVICE_MAP: ServiceMap = {service: list(calls) for service, calls in DEPENDENCIES.items()}
 
 
 class RequestGap:
@@ -59,6 +66,7 @@ class EvalRecord(BaseModel):
 
     scenario_id: str
     labels: Labels
+    service_map: bool = False  # was the classifier given the service map?
     severity: Severity | None  # what the report said; None if there was no report or nothing to measure
     classified: ClassifyResult  # incident or failure reason, tokens, attempts
     suggested: SuggestResult | None  # None when the classifier failed, so the suggestor never ran
@@ -91,9 +99,10 @@ def scenario_keys(seeds: int) -> list[ScenarioKey]:
     ]
 
 
-def prompt_version() -> str:
+def prompt_version(with_map: bool = False) -> str:
     """Changes when either agent's task prompt changes. Other changes (agent roles, digest) show in code_version."""
-    return hashlib.sha256((classifier.DESCRIPTION + fix_suggestor.DESCRIPTION).encode()).hexdigest()[:8]
+    prompts = (classifier.MAP_SECTION if with_map else "") + classifier.DESCRIPTION + fix_suggestor.DESCRIPTION
+    return hashlib.sha256(prompts.encode()).hexdigest()[:8]
 
 
 def code_version() -> str:
@@ -120,11 +129,16 @@ def outside_failure(state: TriageState) -> str | None:
 
 
 def run(
-    path: Path, keys: list[ScenarioKey], log: Callable[[str], None], vague: bool = False, false_lead: bool = False
+    path: Path,
+    keys: list[ScenarioKey],
+    log: Callable[[str], None],
+    vague: bool = False,
+    false_lead: bool = False,
+    with_map: bool = False,
 ) -> bool:
     """Run every scenario not yet in the file. Returns False if it had to stop early."""
     records = load_records(path)
-    versions = (model_id(), prompt_version())
+    versions = (model_id(), prompt_version(with_map))
     if any((r.model_id, r.prompt_version) != versions for r in records):
         raise ValueError(f"{path} was made with another model or prompt. Use a new file so results are not mixed.")
     if any((r.labels.vague, r.labels.false_lead_service is not None) != (vague, false_lead) for r in records):
@@ -139,7 +153,7 @@ def run(
         if scenario_id in done:
             continue
         started = time.monotonic()
-        report, state = triage("\n".join(scenario.lines) + "\n")
+        report, state = triage("\n".join(scenario.lines) + "\n", SERVICE_MAP if with_map else None)
         seconds = round(time.monotonic() - started, 1)
 
         problem = outside_failure(state)
@@ -150,6 +164,7 @@ def run(
         record = EvalRecord(
             scenario_id=scenario_id,
             labels=scenario.labels,
+            service_map=with_map,
             severity=report.severity if report else None,
             classified=state.classified,
             suggested=state.suggested,
@@ -173,12 +188,15 @@ def main() -> None:
     parser.add_argument("--limit", type=int, help="only the first N scenarios")
     parser.add_argument("--vague", action="store_true", help="vaguer fault messages, otherwise the same scenarios")
     parser.add_argument("--false-lead", action="store_true", help="add a harmless problem before the real fault")
+    parser.add_argument("--map", action="store_true", help="give the classifier the service map")
     args = parser.parse_args()
     load_dotenv()
     register_before_llm_call_hook(RequestGap())
     # Progress goes to stderr because CrewAI fills stdout with its own panels.
     keys = scenario_keys(args.seeds)[: args.limit]
-    finished = run(args.results, keys, lambda line: print(line, file=sys.stderr), args.vague, args.false_lead)
+    finished = run(
+        args.results, keys, lambda line: print(line, file=sys.stderr), args.vague, args.false_lead, args.map
+    )
     sys.exit(0 if finished else 1)
 
 
