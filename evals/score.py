@@ -35,7 +35,7 @@ class Score(BaseModel):
 
 def floor_guess(labels: Labels) -> str | None:
     """The no-LLM rule to beat: blame the service whose WARN/ERROR burst starts first."""
-    scenario = generate_scenario(labels.category, labels.difficulty, labels.seed, labels.noise)
+    scenario = generate_scenario(labels.category, labels.difficulty, labels.seed, labels.noise, labels.vague)
     if scenario.labels != labels:
         raise ValueError(f"{labels.scenario_id}: the generator changed since this run, so its log cannot be rebuilt")
     first = build_digest(parse_log("\n".join(scenario.lines) + "\n")).services[0]  # sorted by onset, earliest first

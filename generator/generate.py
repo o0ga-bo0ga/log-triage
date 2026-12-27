@@ -14,7 +14,7 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from generator.faults import DECOY_ERRORS, ENTRY_ERRORS, FAULTS, TRANSITIVE_ERRORS, Fault
+from generator.faults import DECOY_ERRORS, ENTRY_ERRORS, FAULTS, TRANSITIVE_ERRORS, VAGUE_FAULTS, Fault
 from generator.topology import (
     BASE_ERRORS,
     BASE_WARNS,
@@ -90,6 +90,7 @@ class Labels:
     user_error_rate: float  # failing share of frontend requests after fault_start; severity is derived from it
     noise: float  # extra bad lines inserted, as a fraction of the log's size (0 = clean)
     expected_unparsed: dict[str, int]  # parser rejection reason -> number of injected lines
+    vague: bool = False  # fault messages in vaguer words (faults.VAGUE_FAULTS)
 
 
 @dataclass(frozen=True)
@@ -269,9 +270,10 @@ def _add_noise(lines: list[str], noise: float, scenario_id: str) -> tuple[list[s
     return noisy, dict(expected)
 
 
-def generate_scenario(category: str, difficulty: str, seed: int, noise: float = 0.0) -> Scenario:
-    """Same arguments always yield identical logs and labels. noise > 0 adds unparseable lines (see _add_noise)."""
-    fault = FAULTS[category]
+def generate_scenario(category: str, difficulty: str, seed: int, noise: float = 0.0, vague: bool = False) -> Scenario:
+    """Same arguments always yield identical logs and labels. noise > 0 adds unparseable lines (see _add_noise).
+    vague=True changes only the wording of the fault's messages: same times, services, levels and counts."""
+    fault = (VAGUE_FAULTS if vague else FAULTS)[category]
     profile = PROFILES[difficulty]
     rng = random.Random(f"{category}-{difficulty}-{seed}")
 
@@ -295,7 +297,7 @@ def generate_scenario(category: str, difficulty: str, seed: int, noise: float = 
 
     events.sort(key=lambda e: (e.ts, e.service))
     user_error_rate = round(_user_error_rate(events, fault_start), 3)
-    scenario_id = f"{category}-{difficulty}-s{seed}" + ("-noisy" if noise else "")
+    scenario_id = f"{category}-{difficulty}-s{seed}" + ("-vague" if vague else "") + ("-noisy" if noise else "")
     lines = [e.format() for e in events]
     expected_unparsed: dict[str, int] = {}
     if noise:
@@ -316,6 +318,7 @@ def generate_scenario(category: str, difficulty: str, seed: int, noise: float = 
         user_error_rate=user_error_rate,
         noise=noise,
         expected_unparsed=expected_unparsed,
+        vague=vague,
     )
     return Scenario(labels=labels, lines=lines)
 
@@ -335,6 +338,7 @@ def main() -> None:
     parser.add_argument("--all", action="store_true", help="every category x difficulty")
     parser.add_argument("--seeds", type=int, default=1, help="with --all: seeds 1..N per combination")
     parser.add_argument("--noise", type=float, default=0.0, help="fraction of extra unparseable lines, e.g. 0.01")
+    parser.add_argument("--vague", action="store_true", help="fault messages in vaguer words")
     parser.add_argument("--out", type=Path, default=Path("data/sample_logs"))
     args = parser.parse_args()
 
@@ -346,7 +350,7 @@ def main() -> None:
         parser.error("give --category and --difficulty, or --all")
 
     for category, difficulty, seed in combos:
-        scenario = generate_scenario(category, difficulty, seed, args.noise)
+        scenario = generate_scenario(category, difficulty, seed, args.noise, args.vague)
         write_scenario(scenario, args.out)
         print(f"{scenario.labels.scenario_id}: {len(scenario.lines)} lines, root cause {scenario.labels.root_cause_service}")
 

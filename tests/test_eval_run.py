@@ -107,3 +107,12 @@ def test_a_file_from_when_the_model_wrote_severity_still_loads(fake: FakeTriage,
     path.write_text(json.dumps(data) + "\n")
     [record] = runner.load_records(path)
     assert record.severity == "high" and record.classified.incident is not None
+
+
+def test_vague_and_plain_results_are_not_mixed(fake: FakeTriage, tmp_path: Path) -> None:
+    path = tmp_path / "r.jsonl"
+    keys = runner.scenario_keys(1)[:1]
+    runner.run(path, keys, print, vague=True)
+    assert ids(path) == ["db_slowdown-easy-s101-vague"]
+    with pytest.raises(ValueError, match="made with --vague"):
+        runner.run(path, keys, print)
