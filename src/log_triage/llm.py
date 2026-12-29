@@ -30,10 +30,12 @@ def provider() -> str:
     return name
 
 
-def model_id() -> str:
-    """The model in use, as the provider names it."""
+def model_id(senior: bool = False) -> str:
+    """The model in use, as the provider names it. The senior engineer can have its own (GEMINI_SENIOR_MODEL or
+    GROQ_SENIOR_MODEL); without one it uses the same as everyone else."""
     name = provider()
-    return os.getenv(f"{name.upper()}_MODEL") or DEFAULT_MODELS[name]
+    own = os.getenv(f"{name.upper()}_SENIOR_MODEL") if senior else None
+    return own or os.getenv(f"{name.upper()}_MODEL") or DEFAULT_MODELS[name]
 
 
 def _api_key(variable: str) -> str:
@@ -43,22 +45,22 @@ def _api_key(variable: str) -> str:
     return key
 
 
-def build_llm(temperature: float = 0, reasoning_effort: str | None = None) -> LLM:
+def build_llm(temperature: float = 0, reasoning_effort: str | None = None, senior: bool = False) -> LLM:
     """A NEW LLM object on every call. crewai adds up token usage per LLM object over its whole life, so two agents
     sharing one would count every call twice and spoil the cost numbers.
 
     reasoning_effort ("low", "medium", "high") only matters for reasoning models; None keeps the provider default.
     """
     if provider() == "gemini":
-        return _build_gemini(temperature, reasoning_effort)
-    return _build_groq(temperature, reasoning_effort)
+        return _build_gemini(model_id(senior), temperature, reasoning_effort)
+    return _build_groq(model_id(senior), temperature, reasoning_effort)
 
 
-def _build_gemini(temperature: float, reasoning_effort: str | None) -> LLM:
+def _build_gemini(model: str, temperature: float, reasoning_effort: str | None) -> LLM:
     from google.genai import types  # here, so a groq run does not need the Gemini package
 
     return LLM(
-        model=f"gemini/{model_id()}",  # crewai's native Gemini provider
+        model=f"gemini/{model}",  # crewai's native Gemini provider
         api_key=_api_key("GEMINI_API_KEY"),
         temperature=temperature,
         max_output_tokens=MAX_COMPLETION_TOKENS,
@@ -73,12 +75,12 @@ def _build_gemini(temperature: float, reasoning_effort: str | None) -> LLM:
     )
 
 
-def _build_groq(temperature: float, reasoning_effort: str | None) -> LLM:
+def _build_groq(model: str, temperature: float, reasoning_effort: str | None) -> LLM:
     # Groq speaks the OpenAI API, so we use CrewAI's native OpenAI provider with a custom base URL (ADR 0002).
     # The "groq/..." LiteLLM route in crewai 1.15.30 sends a `cache_breakpoint` field that Groq rejects.
     # custom_openai=True strips one leading "openai/" from the model, so we always add exactly one.
     return LLM(
-        model=f"openai/{model_id()}",
+        model=f"openai/{model}",
         base_url=GROQ_BASE_URL,
         custom_openai=True,
         api_key=_api_key("GROQ_API_KEY"),

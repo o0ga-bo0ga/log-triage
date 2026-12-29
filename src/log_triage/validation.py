@@ -9,14 +9,15 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from log_triage.schemas import ClassifiedIncident, FixPlan, LogEvent
+from log_triage.schemas import ClassifiedIncident, FixPlan, LogEvent, SeniorReview
 
 # unknown_service: the service never appears in the log.
 # unknown_line:    the line number is not a parsed event (it does not exist, or the parser rejected it).
 # wrong_service:   the line exists but belongs to another service than the one claimed (or, for a symptom line,
 #                  it is the candidate's own line, which belongs in evidence_lines).
 # out_of_order:    a causal-chain link happened before the link listed ahead of it.
-ProblemKind = Literal["unknown_service", "unknown_line", "wrong_service", "out_of_order"]
+# unexplained_suspect: the senior engineer decided without saying why this suspect is not the cause.
+ProblemKind = Literal["unknown_service", "unknown_line", "wrong_service", "out_of_order", "unexplained_suspect"]
 
 
 class Problem(BaseModel):
@@ -52,28 +53,57 @@ class _Facts:
                 )
         return problems
 
+    def check_suspect(self, location: str, service: str, evidence: list[int], symptoms: list[int]) -> list[Problem]:
+        problems = self.check(location, service)
+        for line_number in evidence:  # the service's own lines: must exist and belong to it
+            problems += [p for p in self.check(location, service, line_number) if p.kind != "unknown_service"]
+        for line_number in symptoms:  # lines from OTHER services showing the effect
+            problems += [p for p in self.check(location, service, line_number) if p.kind == "unknown_line"]
+            event = self.by_line.get(line_number)
+            if event is not None and event.service == service:
+                message = f"line {line_number} is {service}'s own line: move it to evidence_lines"
+                problems.append(Problem(kind="wrong_service", location=location, message=message))
+        return problems
+
 
 def check_incident(incident: ClassifiedIncident, events: list[LogEvent]) -> list[Problem]:
     """Every candidate service must exist, and every line it cites must be a real line from that service."""
     facts = _Facts(events)
     problems: list[Problem] = []
-    for i, candidate in enumerate(incident.root_cause_candidates):
-        location = f"root_cause_candidates[{i}]"
-        problems += facts.check(location, candidate.service)
-        for line_number in candidate.evidence_lines:  # the service's own lines: must exist and belong to it
-            problems += [p for p in facts.check(location, candidate.service, line_number) if p.kind != "unknown_service"]
-        for line_number in candidate.symptom_lines:  # lines from OTHER services showing the effect
-            problems += [p for p in facts.check(location, candidate.service, line_number) if p.kind == "unknown_line"]
-            event = facts.by_line.get(line_number)
-            if event is not None and event.service == candidate.service:
-                problems.append(
-                    Problem(
-                        kind="wrong_service",
-                        location=location,
-                        message=f"line {line_number} is {candidate.service}'s own line: move it to evidence_lines",
-                    )
-                )
+    for i, c in enumerate(incident.root_cause_candidates):
+        problems += facts.check_suspect(f"root_cause_candidates[{i}]", c.service, c.evidence_lines, c.symptom_lines)
     return problems
+
+
+def check_review(review: SeniorReview, suspects: list[str], events: list[LogEvent]) -> list[Problem]:
+    """The same citation rules for the senior engineer's pick, real lines behind every rejection, and, once it has
+    decided, a reason for each suspect it did not pick: that is what the report shows when it overrules someone."""
+    facts = _Facts(events)
+    problems: list[Problem] = []
+    if review.verdict == "decided":
+        problems += facts.check_suspect(
+            "root_cause_service", review.root_cause_service, review.evidence_lines, review.symptom_lines
+        )
+        explained = {review.root_cause_service, *(r.service for r in review.ruled_out)}
+        problems += [
+            Problem(kind="unexplained_suspect", location="ruled_out", message=f"say why '{s}' is not the root cause")
+            for s in suspects
+            if s not in explained
+        ]
+    for i, rejected in enumerate(review.ruled_out):
+        for line_number in rejected.lines:
+            if line_number not in facts.by_line:
+                message = f"line {line_number} is not a parsed log event"
+                problems.append(Problem(kind="unknown_line", location=f"ruled_out[{i}]", message=message))
+    return problems
+
+
+def _refile(
+    service: str, evidence: list[int], symptoms: list[int], service_of: dict[int, str]
+) -> tuple[list[int], list[int], list[int]]:
+    """(evidence, symptoms, lines moved), without repeats in evidence and in the order given."""
+    own = [n for n in symptoms if service_of.get(n) == service]
+    return list(dict.fromkeys([*evidence, *own])), [n for n in symptoms if n not in own], own
 
 
 def refile_own_lines(incident: ClassifiedIncident, events: list[LogEvent]) -> tuple[ClassifiedIncident, list[int]]:
@@ -87,12 +117,19 @@ def refile_own_lines(incident: ClassifiedIncident, events: list[LogEvent]) -> tu
     moved: list[int] = []
     candidates = []
     for c in incident.root_cause_candidates:
-        own = [n for n in c.symptom_lines if service_of.get(n) == c.service]
+        evidence, symptoms, own = _refile(c.service, c.evidence_lines, c.symptom_lines, service_of)
         moved += own
-        evidence = list(dict.fromkeys([*c.evidence_lines, *own]))  # without repeats, in order
-        symptoms = [n for n in c.symptom_lines if n not in own]
         candidates.append(c.model_copy(update={"evidence_lines": evidence, "symptom_lines": symptoms}))
     return incident.model_copy(update={"root_cause_candidates": candidates}), moved
+
+
+def refile_review(review: SeniorReview, events: list[LogEvent]) -> tuple[SeniorReview, list[int]]:
+    """refile_own_lines for the senior engineer's pick."""
+    service_of = {e.line_number: e.service for e in events}
+    evidence, symptoms, moved = _refile(
+        review.root_cause_service, review.evidence_lines, review.symptom_lines, service_of
+    )
+    return review.model_copy(update={"evidence_lines": evidence, "symptom_lines": symptoms}), moved
 
 
 def check_plan(plan: FixPlan, events: list[LogEvent]) -> list[Problem]:

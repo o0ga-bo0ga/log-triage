@@ -8,7 +8,9 @@ Mistakes in the arguments come back as text, so the agent can correct itself.
 """
 
 from collections import Counter
+from dataclasses import dataclass, field
 from datetime import datetime, time
+from typing import Any
 
 from crewai.tools import BaseTool
 from pydantic import BaseModel, Field
@@ -17,6 +19,15 @@ from log_triage.schemas import LogEvent
 
 MAX_LINES = 30  # lines shown per call
 MAX_LINE_CHARS = 300  # one huge line must not fill the model's context
+
+
+@dataclass
+class Lookups:
+    """A budget shared by all the tools of one agent, and a record of what it looked at. When it runs out the tools say
+    so, which leaves the agent a normal turn to answer in; crewai's max_iter cuts it off and drops the answer format."""
+
+    limit: int
+    made: list[str] = field(default_factory=list)  # e.g. "search_logs(text='main-db')"
 
 
 def _show(events: list[LogEvent]) -> list[str]:
@@ -32,6 +43,16 @@ def _show(events: list[LogEvent]) -> list[str]:
 
 class _LogTool(BaseTool):
     events: list[LogEvent] = Field(exclude=True, repr=False)
+    lookups: Lookups = Field(exclude=True, repr=False)
+
+    def _run(self, **arguments: Any) -> str:
+        if len(self.lookups.made) >= self.lookups.limit:
+            return f"No lookups left ({self.lookups.limit} used). Give your final answer from what you have seen."
+        self.lookups.made.append(f"{self.name}({', '.join(f'{k}={v!r}' for k, v in arguments.items())})")
+        return self._look(**arguments)
+
+    def _look(self, **arguments: Any) -> str:
+        raise NotImplementedError
 
     def _unknown_service(self, service: str) -> str | None:
         services = sorted({e.service for e in self.events})
@@ -51,7 +72,7 @@ class SearchLogsTool(_LogTool):
     )
     args_schema: type[BaseModel] = SearchLogsInput
 
-    def _run(self, text: str, service: str = "") -> str:
+    def _look(self, text: str, service: str = "") -> str:
         if not text.strip():
             return "Error: text is empty."
         if service and (error := self._unknown_service(service)):
@@ -82,7 +103,7 @@ class ServiceLogsTool(_LogTool):
     )
     args_schema: type[BaseModel] = ServiceLogsInput
 
-    def _run(self, service: str, start: str, end: str, include_info: bool = False) -> str:
+    def _look(self, service: str, start: str, end: str, include_info: bool = False) -> str:
         if error := self._unknown_service(service):
             return error
         try:
@@ -103,7 +124,7 @@ def _in_range(timestamp: datetime, first: time, last: time) -> bool:
     return first <= clock <= last if first <= last else clock >= first or clock <= last
 
 
-def log_tools(events: list[LogEvent]) -> list[BaseTool]:
+def log_tools(events: list[LogEvent], lookups: Lookups) -> list[BaseTool]:
     """Both tools over one log, in time order so that "the first lines" means the earliest."""
     ordered = sorted(events, key=lambda e: e.timestamp)
-    return [SearchLogsTool(events=ordered), ServiceLogsTool(events=ordered)]
+    return [SearchLogsTool(events=ordered, lookups=lookups), ServiceLogsTool(events=ordered, lookups=lookups)]

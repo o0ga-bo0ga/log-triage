@@ -149,6 +149,43 @@ class ClassifiedIncident(BaseModel):
         return self
 
 
+class RuledOut(BaseModel):
+    """A suspect the senior engineer rejected, and why."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    service: str
+    reason: str
+    lines: list[int]  # lines that support it, from any service; empty when the reason is that something is absent
+
+
+class SeniorReview(BaseModel):
+    """The senior engineer's own answer, reached without being told which suspect the classifier preferred."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    verdict: Literal["decided", "cannot_tell"]
+    # Empty when it cannot tell. Not `str | None`, for the reason given at NextStep.addresses.
+    root_cause_service: str
+    category: Category
+    reasoning: str
+    evidence_lines: list[int]  # the root cause service's own lines
+    symptom_lines: list[int]  # lines from OTHER services showing the effect
+    ruled_out: list[RuledOut]
+
+    @model_validator(mode="after")
+    def _verdict_matches_answer(self) -> Self:
+        if self.verdict == "cannot_tell" and self.root_cause_service:
+            raise ValueError("cannot_tell must leave root_cause_service empty")
+        if self.verdict == "decided" and not self.root_cause_service:
+            raise ValueError("decided needs a root_cause_service")
+        if self.verdict == "decided" and not self.evidence_lines and not self.symptom_lines:
+            raise ValueError("decided must cite at least one line")
+        if self.root_cause_service in [r.service for r in self.ruled_out]:
+            raise ValueError(f"'{self.root_cause_service}' cannot be both the root cause and ruled out")
+        return self
+
+
 class ChainLink(BaseModel):
     """One step of how the incident unfolded, tied to a log line."""
 

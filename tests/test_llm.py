@@ -12,7 +12,7 @@ PROVIDERS = sorted(DEFAULT_MODELS)
 @pytest.fixture(autouse=True)
 def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
     """Fake keys (building an LLM makes no network call) and no other settings, whatever this machine has."""
-    for name in ("LLM_PROVIDER", "GEMINI_MODEL", "GROQ_MODEL"):
+    for name in ("LLM_PROVIDER", "GEMINI_MODEL", "GROQ_MODEL", "GEMINI_SENIOR_MODEL", "GROQ_SENIOR_MODEL"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
     monkeypatch.setenv("GROQ_API_KEY", "test-key")
@@ -94,3 +94,12 @@ def test_a_gemini_request_that_never_gets_an_answer_gives_up(monkeypatch: pytest
         agent = Agent(role="r", goal="g", backstory="b", llm=build_llm())
         with pytest.raises(Exception, match="timed out"):
             Crew(agents=[agent], tasks=[Task(description="d", expected_output="e", agent=agent)]).kickoff()
+
+
+@pytest.mark.parametrize("name", PROVIDERS)
+def test_the_senior_can_have_its_own_model(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    monkeypatch.setenv("LLM_PROVIDER", name)
+    monkeypatch.setenv(f"{name.upper()}_SENIOR_MODEL", "")
+    assert model_id(senior=True) == model_id()  # empty counts as unset
+    monkeypatch.setenv(f"{name.upper()}_SENIOR_MODEL", "stronger")
+    assert model_id(senior=True) == "stronger" and model_id() == DEFAULT_MODELS[name]
