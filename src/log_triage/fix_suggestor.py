@@ -91,6 +91,7 @@ def build_crew(incident: ClassifiedIncident, events: list[LogEvent]) -> Crew:
         goal="Explain how an incident unfolded and give ordered next steps, each tied to the evidence",
         backstory="You turn a diagnosis into a short, safe plan and never recommend a fix for a cause that is only a guess.",
         llm=build_llm(reasoning_effort=REASONING_EFFORT),
+        max_retry_limit=0,  # llm.py already retries failed requests
         max_rpm=1,
     )
     task = Task(

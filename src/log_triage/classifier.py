@@ -104,6 +104,7 @@ def build_crew(events: list[LogEvent], with_map: bool = False) -> Crew:
         goal="Find where an incident started and what kind of failure it is, citing log lines",
         backstory="You triage multi-service outages from log summaries and never present a guess as fact.",
         llm=build_llm(reasoning_effort=REASONING_EFFORT),
+        max_retry_limit=0,  # llm.py already retries failed requests
         max_rpm=1,  # one request a minute keeps a ~5,000 token call under Groq's 8,000 tokens per minute
     )
     task = Task(

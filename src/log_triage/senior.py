@@ -126,6 +126,7 @@ def build_crew(suspects: list[str], events: list[LogEvent], lookups: Lookups) ->
         backstory="You have seen many outages where the first or loudest service was not the cause.",
         llm=build_llm(reasoning_effort=REASONING_EFFORT, senior=True),
         tools=log_tools(events, lookups),
+        max_retry_limit=0,  # llm.py already retries failed requests
         max_iter=MAX_LOOKUPS + 3,  # only a backstop; the lookup budget runs out first
     )
     writer = Agent(  # separate because an agent's tools come with every task it does
@@ -133,6 +134,7 @@ def build_crew(suspects: list[str], events: list[LogEvent], lookups: Lookups) ->
         goal="Write up an investigation exactly as it was found",
         backstory="You record what an engineer concluded and never add to it.",
         llm=build_llm(reasoning_effort="low", senior=True),
+        max_retry_limit=0,  # llm.py already retries failed requests
     )
     investigate = Task(
         description=INVESTIGATE,
