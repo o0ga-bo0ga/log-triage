@@ -7,7 +7,7 @@ Two tasks: investigate with the tools and report in free text, then write that u
 never used the tools: for output_pydantic crewai adds the whole JSON schema and "only structure it" to the prompt, and
 the model answered at once from the digest, repeating the classifier's mistakes.
 
-Not wired into the flow yet: which cases to escalate is still being measured (ROADMAP step 6).
+Which cases it sees, and what happens when it disagrees with the classifier, is decided in escalation.py.
 """
 
 from typing import Any
@@ -37,8 +37,15 @@ The digest is only a summary, and its order of events can mislead. Before you an
 what did it log when the failures began, and do the failing services complain about it or about something else? Look
 for what would prove a suspect innocent, not only guilty. You have at most {max_lookups} lookups in total.
 
+Starting first is not evidence. A service can have trouble of its own, minutes before an unrelated incident, that hurts
+nobody. Starting a little later does not clear a suspect either. To blame a service, show how its trouble reached the
+others: lines where failing services complain about it, or cannot do what they need it for. Complaints may say only
+"upstream"; then check which service they call and what changed in its log when they began. If nothing links a service
+to the failures, its trouble is separate, however early or bad it looks.
+
 Then report your findings:
-- Which service the incident started in and why, or that the log does not support one over the others. Do not guess.
+- Which service the incident started in, or that the log does not support one over the others. Do not guess.
+- The lines that link that service to the failures in the others, and what they show.
 - What kind of fault it is.
 - For every other suspect, why it is not the root cause.
 - Give the line number and the service for every log line you rely on.
@@ -56,10 +63,12 @@ DIGEST:
 WRITE_UP = """\
 Turn the investigation you are given into a SeniorReview. Do not add conclusions or line numbers of your own.
 
-- verdict: "decided" if the investigation settled on one service, otherwise "cannot_tell".
-- root_cause_service: that service, or an empty string for cannot_tell.
+- verdict: "decided" if the investigation says the incident started in one particular service, even one that is not on
+  the list of suspects. "cannot_tell" only if it names none.
+- root_cause_service: that service, or an empty string for cannot_tell. It must be the one the reasoning blames.
 - category: one of the listed fault types, or "unknown" if none fits.
-- reasoning: two to four sentences an on-call engineer can check, on why the incident started there.
+- reasoning: two to four sentences an on-call engineer can check, on why the incident started there and
+  what links it to the failures in the other services.
 - evidence_lines: line numbers logged BY that service itself. symptom_lines: line numbers logged by OTHER services
   that show its effect.
 - ruled_out: every other suspect, each with the reason it is not the root cause and the lines that show it (no lines
