@@ -22,11 +22,13 @@ from pydantic import BaseModel
 from log_triage.classifier import ClassifyResult, classify
 from log_triage.escalation import needs_second_look, settle
 from log_triage.fix_suggestor import SuggestResult, suggest
+from log_triage.llm import model_id
 from log_triage.parser import parse_log
 from log_triage.schemas import ClassifiedIncident, Escalation, ParseResult, ReviewedIncident, Severity, TriageReport
 from log_triage.senior import ReviewResult, review
 from log_triage.service_map import ServiceMap, load_service_map
 from log_triage.severity import USER_FACING_SERVICE, measure_severity
+from log_triage.tracing import finish_tracing, start_tracing, traced
 from log_triage.validation import check_chain_order, silent_suspect
 
 
@@ -154,13 +156,33 @@ class TriageFlow(Flow[TriageState]):
         return None  # the reasons are on state.classified.error and, if it was asked, state.escalation
 
 
+def trace_summary(state: TriageState) -> dict[str, object]:
+    """What to see at a glance in a list of traces, without opening each one."""
+    incident = state.incident
+    named = incident.root_cause_candidates if incident else []
+    return {
+        "root_cause": named[0].service if named else None,
+        "category": incident.category if incident else None,
+        "status": incident.status if incident else None,
+        "severity": state.severity,
+        "junior_confidence": state.classified.incident.confidence if state.classified and state.classified.incident else None,
+        "second_look": state.escalation.outcome if state.escalation else None,
+    }
+
+
 def triage(
     log_text: str, service_map: ServiceMap | None = None, escalate: bool = True
 ) -> tuple[TriageReport | None, TriageState]:
     """Run the whole pipeline on one log. Returns the report and the full state of the run. escalate=False never asks
     the senior engineer, so evals can measure the classifier alone."""
     flow = TriageFlow()
-    report = flow.kickoff(inputs={"log_text": log_text, "service_map": service_map, "escalate": escalate})
+    # Not through kickoff(inputs=...): inputs are recorded in the trace, and the whole log does not belong there.
+    flow.state.log_text = log_text
+    flow.state.service_map = service_map
+    flow.state.escalate = escalate
+    with traced("triage", model=model_id(), senior_model=model_id(senior=True)) as found:
+        report = flow.kickoff()
+        found.update(trace_summary(flow.state))
     return report, flow.state
 
 
@@ -174,8 +196,10 @@ if __name__ == "__main__":
     parser.add_argument("--no-senior", action="store_true", help="skip the second look at unsure diagnoses")
     args = parser.parse_args()
     load_dotenv()
+    start_tracing()
     service_map = load_service_map(args.map) if args.map else None
     report, state = triage(args.log.read_text(), service_map, escalate=not args.no_senior)
+    finish_tracing()
     if report is None:
         print(f"No report: {state.classified.error if state.classified else 'nothing ran'}", file=sys.stderr)
         sys.exit(1)
