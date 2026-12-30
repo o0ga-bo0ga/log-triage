@@ -149,6 +149,18 @@ class ClassifiedIncident(BaseModel):
         return self
 
 
+class UnscoredCandidate(RootCauseCandidate):
+    confidence: None = None  # type: ignore[assignment]
+
+
+class ReviewedIncident(ClassifiedIncident):
+    """A diagnosis that code built from the senior engineer's answer. It has no confidence, because the senior is not
+    asked for one: the classifier's hardly tells right from wrong, and any number here would be made up."""
+
+    root_cause_candidates: list[UnscoredCandidate] = Field(max_length=3)  # type: ignore[assignment]
+    confidence: None = None  # type: ignore[assignment]
+
+
 class RuledOut(BaseModel):
     """A suspect the senior engineer rejected, and why."""
 
@@ -230,12 +242,27 @@ class FixPlan(BaseModel):
         return self
 
 
+class Escalation(BaseModel):
+    """What the second look did. Built by code (escalation.py), which also explains the outcomes."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    # only_answer: the senior named a root cause and the classifier had none. unavailable: the senior gave no answer.
+    outcome: Literal["agreed", "overruled", "only_answer", "cannot_tell", "unavailable"]
+    first_answer: ClassifiedIncident | None  # the classifier's, as it gave it
+    why_first_was_rejected: str  # the senior's reason; empty unless it overruled
+    review: SeniorReview | None
+    error: str | None  # why the senior gave no answer
+    model_id: str
+
+
 class TriageReport(BaseModel):
     """The final report. Built by plain Python from the two agent outputs, so severity, caveats and model_id are not model-writable."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    incident: ClassifiedIncident
+    incident: ClassifiedIncident | ReviewedIncident  # the final diagnosis, which the plan is for
+    escalation: Escalation | None = None  # None when the classifier was sure enough to skip the second look
     severity: Severity | None  # measured by code (severity.py); None when the log shows no user-facing requests
     plan: FixPlan | None  # None when the fix suggestor failed: the diagnosis is still worth reporting
     caveats: list[str]  # e.g. how many lines could not be parsed

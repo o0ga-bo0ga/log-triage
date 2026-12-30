@@ -161,7 +161,7 @@ def run(
         if scenario_id in done:
             continue
         started = time.monotonic()
-        report, state = triage("\n".join(scenario.lines) + "\n", SERVICE_MAP if with_map else None)
+        report, state = triage("\n".join(scenario.lines) + "\n", SERVICE_MAP if with_map else None, escalate=False)
         seconds = round(time.monotonic() - started, 1)
 
         problem = outside_failure(state)

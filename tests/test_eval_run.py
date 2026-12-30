@@ -19,7 +19,8 @@ class FakeTriage:
         self.calls = 0
         self.errors: dict[int, str] = {}
 
-    def __call__(self, log_text: str, service_map: ServiceMap | None = None) -> tuple[None, TriageState]:
+    def __call__(self, log_text: str, service_map: ServiceMap | None = None, escalate: bool = True) -> tuple[None, TriageState]:
+        assert not escalate  # these evals measure the classifier alone; evals/senior.py measures the second look
         self.calls += 1
         self.service_map = service_map
         error = self.errors.get(self.calls, "guardrail validation failed")

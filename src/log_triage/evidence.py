@@ -38,7 +38,8 @@ def build_evidence(incident: ClassifiedIncident, digest: Digest, events: list[Lo
     if candidates:
         out += ["", "Root cause candidates, best first. Lines the classifier cited:"]
         for rank, candidate in enumerate(incident.root_cause_candidates, start=1):
-            out.append(f"  {rank}. {candidate.service} (confidence {candidate.confidence:.2f})")
+            score = "" if candidate.confidence is None else f" (confidence {candidate.confidence:.2f})"
+            out.append(f"  {rank}. {candidate.service}{score}")
             for label, numbers in (("its own line", candidate.evidence_lines), ("symptom line", candidate.symptom_lines)):
                 for number in numbers:
                     if number in by_line:

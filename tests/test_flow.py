@@ -36,6 +36,7 @@ def plan(*links: tuple[int, str]) -> FixPlan:
 @pytest.fixture
 def agents(monkeypatch: pytest.MonkeyPatch) -> dict[str, object]:
     """Fake agents. Tests set what they return; `calls` records whether suggest ran."""
+    monkeypatch.setenv("ESCALATION_CONFIDENCE", "0")  # the second look has its own tests (test_escalation.py)
     fake: dict[str, object] = {
         "classified": ClassifyResult(incident=INCIDENT, error=None, model_id="m", total_tokens=10, attempts=1),
         "suggested": SuggestResult(plan=plan((1, "main-db"), (2, "api")), error=None, model_id="m", total_tokens=10, attempts=1),
@@ -95,7 +96,7 @@ def test_a_suspect_that_logged_nothing_is_a_caveat(agents: dict[str, object]) ->
 
 def test_no_diagnosis_means_no_report_and_no_fix_suggestion(agents: dict[str, object]) -> None:
     agents["classified"] = ClassifyResult(incident=None, error="gave up", model_id="m", total_tokens=None, attempts=3)
-    report, state = flow.triage(LOG)
+    report, state = flow.triage(LOG, escalate=False)
     assert report is None and state.report is None
     assert state.classified.error == "gave up"
     assert agents["calls"] == []  # the router never sent it to the fix suggestor
