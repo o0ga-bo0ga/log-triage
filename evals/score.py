@@ -14,7 +14,7 @@ from typing import get_args
 from pydantic import BaseModel
 
 from evals.run import EvalRecord, load_records
-from generator.generate import PROFILES, Labels, generate_scenario
+from generator.generate import PROFILES, Labels, rebuild
 from log_triage.digest import build_digest
 from log_triage.parser import parse_log
 from log_triage.schemas import Severity
@@ -35,12 +35,7 @@ class Score(BaseModel):
 
 def floor_guess(labels: Labels) -> str | None:
     """The no-LLM rule to beat: blame the service whose WARN/ERROR burst starts first."""
-    false_lead = labels.false_lead_service is not None
-    scenario = generate_scenario(
-        labels.category, labels.difficulty, labels.seed, labels.noise, labels.vague, false_lead, labels.messy
-    )
-    if scenario.labels != labels:
-        raise ValueError(f"{labels.scenario_id}: the generator changed since this run, so its log cannot be rebuilt")
+    scenario = rebuild(labels)
     first = build_digest(parse_log("\n".join(scenario.lines) + "\n")).services[0]  # sorted by onset, earliest first
     return first.service if first.onset else None
 
@@ -106,6 +101,10 @@ def details(records: list[EvalRecord], scores: list[Score]) -> str:
         first = sum(names[:1] == [r.labels.false_lead_service] for names, r in zip(named, led))
         listed = sum(r.labels.false_lead_service in names for names, r in zip(named, led))
         lines.append(f"false lead: blamed first in {first} of {len(led)}, named as a candidate in {listed}")
+    silent = [r for r in records if r.labels.missing_logs]
+    if silent:
+        admitted = sum(r.classified.incident is not None and r.classified.incident.status != "identified" for r in silent)
+        lines.append(f"root cause's own logs missing: did not claim to be certain in {admitted} of {len(silent)}")
     lines += ["", "misses (said -> truth):"]
     for r, s in pairs:
         incident, truth = r.classified.incident, r.labels

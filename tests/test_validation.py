@@ -1,3 +1,5 @@
+import pytest
+
 from log_triage.parser import parse_log
 from log_triage.schemas import ChainLink, ClassifiedIncident, FixPlan, LogEvent, NextStep, RootCauseCandidate
 from log_triage.validation import check_chain_order, check_incident, check_plan, refile_own_lines
@@ -88,6 +90,33 @@ def test_problems_that_would_need_a_guess_are_left_for_the_model() -> None:
 def test_a_service_that_is_not_in_the_log_is_unknown() -> None:
     kinds = [p.kind for p in check_incident(incident(candidate("payments", 1)), EVENTS)]
     assert "unknown_service" in kinds
+
+
+SILENT = parse_log("2026-01-15T14:00:00.000Z api ERROR publish to queue-1 timed out\n2026-01-15T14:00:01.000Z api WARN slow\n").events
+
+
+def silent_incident(status: str, service: str = "queue-1", symptoms: tuple[int, ...] = (1,)) -> ClassifiedIncident:
+    return incident(candidate(service, symptoms=symptoms)).model_copy(update={"status": status})
+
+
+def test_a_silent_service_is_a_fair_suspect_when_a_cited_line_names_it() -> None:
+    assert check_incident(silent_incident("tentative"), SILENT) == []
+
+
+def test_a_silent_service_cannot_be_identified() -> None:
+    [problem] = check_incident(silent_incident("identified"), SILENT)
+    assert problem.kind == "unseen_service" and "'tentative'" in problem.message
+
+
+@pytest.mark.parametrize(("service", "symptoms"), [("queue-1", (2,)), ("queue", (1,)), ("made-up", (1,))])
+def test_a_service_nobody_names_is_still_unknown(service: str, symptoms: tuple[int, ...]) -> None:
+    [problem] = check_incident(silent_incident("tentative", service, symptoms), SILENT)
+    assert problem.kind == "unknown_service"
+
+
+def test_only_the_top_candidate_decides_the_status() -> None:
+    both = incident(candidate("api", 2), candidate("queue-1", symptoms=(1,)))
+    assert check_incident(both, SILENT) == []
 
 
 def test_every_problem_is_reported_not_just_the_first() -> None:

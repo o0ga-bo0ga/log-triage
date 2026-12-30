@@ -19,7 +19,7 @@ from dotenv import load_dotenv
 from pydantic import BaseModel
 
 from evals.run import EvalRecord, RequestGap, code_version, load_records
-from generator.generate import generate_scenario
+from generator.generate import rebuild
 from log_triage import senior
 from log_triage.attempts import RETRYABLE
 from log_triage.llm import model_id
@@ -70,12 +70,7 @@ def run(path: Path, cases: list[EvalRecord], log: Callable[[str], None]) -> bool
         labels, incident = case.labels, case.classified.incident
         if case.scenario_id in done:
             continue
-        scenario = generate_scenario(
-            labels.category, labels.difficulty, labels.seed, labels.noise, labels.vague,
-            labels.false_lead_service is not None, labels.messy,
-        )  # fmt: skip
-        if scenario.labels != labels:
-            raise ValueError(f"{case.scenario_id}: the generator changed since this run, so its log cannot be rebuilt")
+        scenario = rebuild(labels)
         started = time.monotonic()
         result = review(incident, parse_log("\n".join(scenario.lines) + "\n"))
         if result.error and not any(marker in result.error for marker in (*RETRYABLE, "no structured output")):

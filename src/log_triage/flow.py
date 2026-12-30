@@ -23,7 +23,7 @@ from log_triage.parser import parse_log
 from log_triage.schemas import ParseResult, Severity, TriageReport
 from log_triage.service_map import ServiceMap, load_service_map
 from log_triage.severity import USER_FACING_SERVICE, measure_severity
-from log_triage.validation import check_chain_order
+from log_triage.validation import check_chain_order, silent_suspect
 
 
 class TriageState(BaseModel):
@@ -51,6 +51,8 @@ def caveats(state: TriageState) -> list[str]:
         notes.append(f"Severity unknown: the log has no {USER_FACING_SERVICE} requests to measure user impact from.")
     if state.classified.attempts > 1:
         notes.append(f"The diagnosis needed {state.classified.attempts} attempts before it passed validation.")
+    if state.classified.incident and (silent := silent_suspect(state.classified.incident, state.parsed.events)):
+        notes.append(f"{silent} logged nothing in this window. It is suspected only because other services name it.")
     if state.classified.moved_lines:
         listed = ", ".join(str(n) for n in state.classified.moved_lines)
         notes.append(f"Cited lines moved from symptoms to evidence, because the suspected service logged them: {listed}.")

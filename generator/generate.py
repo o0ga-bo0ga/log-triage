@@ -108,6 +108,7 @@ class Labels:
     messy: bool = False  # complaints are less helpful (see _messy)
     unnamed_by: list[str] = field(default_factory=list)  # direct callers that never say which service failed
     false_lead_mentioned_by: str | None = None  # a service that logs a few harmless warnings naming the false lead
+    missing_logs: bool = False  # the root cause service's lines are not in the log; the right status is "tentative"
 
 
 @dataclass(frozen=True)
@@ -347,11 +348,16 @@ def generate_scenario(
     vague: bool = False,
     false_lead: bool = False,
     messy: bool = False,
+    missing_logs: bool = False,
 ) -> Scenario:
     """Same arguments always yield identical logs and labels. noise > 0 adds unparseable lines (see _add_noise).
     vague=True changes only the wording of the fault's messages: same times, services, levels and counts.
     false_lead=True only adds lines (see _false_lead).
-    messy=True is a false-lead scenario with less helpful complaints (see _messy)."""
+    messy=True is a false-lead scenario with less helpful complaints (see _messy).
+    missing_logs=True only removes lines: all of the root cause service's, as if it stopped logging or its logs were lost.
+    What is left to find it by is that its callers name it, so it cannot be combined with messy."""
+    if messy and missing_logs:
+        raise ValueError("messy and missing_logs together could leave nothing that points at the root cause")
     false_lead = false_lead or messy
     faults = VAGUE_FAULTS if vague else FAULTS
     fault = faults[category]
@@ -387,10 +393,13 @@ def generate_scenario(
             events += extra
     events += fault_events
 
+    if missing_logs:
+        events = [e for e in events if e.service != origin]
     events.sort(key=lambda e: (e.ts, e.service))
     user_error_rate = round(_user_error_rate(events, fault_start), 3)
     scenario_id = f"{category}-{difficulty}-s{seed}"
-    scenario_id += "-vague" * vague + "-false-lead" * false_lead + "-messy" * messy + ("-noisy" if noise else "")
+    scenario_id += "-vague" * vague + "-false-lead" * false_lead + "-messy" * messy
+    scenario_id += "-missing-logs" * missing_logs + ("-noisy" if noise else "")
     lines = [e.format() for e in events]
     expected_unparsed: dict[str, int] = {}
     if noise:
@@ -417,8 +426,26 @@ def generate_scenario(
         messy=messy,
         unnamed_by=unnamed,
         false_lead_mentioned_by=mentioner,
+        missing_logs=missing_logs,
     )
     return Scenario(labels=labels, lines=lines)
+
+
+def rebuild(labels: Labels) -> Scenario:
+    """The scenario these labels came from. Evals save only the labels, not the log."""
+    scenario = generate_scenario(
+        labels.category,
+        labels.difficulty,
+        labels.seed,
+        labels.noise,
+        vague=labels.vague,
+        false_lead=labels.false_lead_service is not None,
+        messy=labels.messy,
+        missing_logs=labels.missing_logs,
+    )
+    if scenario.labels != labels:
+        raise ValueError(f"{labels.scenario_id}: the generator changed since this run, so its log cannot be rebuilt")
+    return scenario
 
 
 def write_scenario(scenario: Scenario, out_dir: Path) -> None:
@@ -439,6 +466,7 @@ def main() -> None:
     parser.add_argument("--vague", action="store_true", help="fault messages in vaguer words")
     parser.add_argument("--false-lead", action="store_true", help="add a harmless problem before the real fault")
     parser.add_argument("--messy", action="store_true", help="a false lead, and complaints that often name nobody")
+    parser.add_argument("--missing-logs", action="store_true", help="leave out the root cause service's own lines")
     parser.add_argument("--out", type=Path, default=Path("data/sample_logs"))
     args = parser.parse_args()
 
@@ -450,7 +478,9 @@ def main() -> None:
         parser.error("give --category and --difficulty, or --all")
 
     for category, difficulty, seed in combos:
-        scenario = generate_scenario(category, difficulty, seed, args.noise, args.vague, args.false_lead, args.messy)
+        scenario = generate_scenario(
+            category, difficulty, seed, args.noise, args.vague, args.false_lead, args.messy, args.missing_logs
+        )
         write_scenario(scenario, args.out)
         print(f"{scenario.labels.scenario_id}: {len(scenario.lines)} lines, root cause {scenario.labels.root_cause_service}")
 

@@ -5,19 +5,21 @@ agent says it does. Every check returns ALL the problems found (never stops at t
 model everything that was wrong and evals can count them.
 """
 
+import re
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
 from log_triage.schemas import ClassifiedIncident, FixPlan, LogEvent, SeniorReview
 
-# unknown_service: the service never appears in the log.
+# unknown_service: the service never logged anything and no cited line from another service names it either.
+# unseen_service:  the top suspect logged nothing, so "identified" claims too much.
 # unknown_line:    the line number is not a parsed event (it does not exist, or the parser rejected it).
 # wrong_service:   the line exists but belongs to another service than the one claimed (or, for a symptom line,
 #                  it is the candidate's own line, which belongs in evidence_lines).
 # out_of_order:    a causal-chain link happened before the link listed ahead of it.
 # unexplained_suspect: the senior engineer decided without saying why this suspect is not the cause.
-ProblemKind = Literal["unknown_service", "unknown_line", "wrong_service", "out_of_order", "unexplained_suspect"]
+ProblemKind = Literal["unknown_service", "unseen_service", "unknown_line", "wrong_service", "out_of_order", "unexplained_suspect"]
 
 
 class Problem(BaseModel):
@@ -53,8 +55,20 @@ class _Facts:
                 )
         return problems
 
+    def names(self, line_number: int, service: str) -> bool:
+        """Does this line exist and mention the service as a whole word?"""
+        event = self.by_line.get(line_number)
+        return event is not None and bool(re.search(rf"(?<![\w-]){re.escape(service)}(?![\w-])", event.message))
+
     def check_suspect(self, location: str, service: str, evidence: list[int], symptoms: list[int]) -> list[Problem]:
         problems = self.check(location, service)
+        # A crashed service may have logged nothing, or its logs were lost. It is a fair suspect if somebody complains
+        # about it by name; without that it may be made up.
+        if problems and any(self.names(n, service) for n in symptoms):
+            problems = []
+        elif problems:
+            message = f"service '{service}' does not appear in the log, and no symptom line you cite names it"
+            problems = [Problem(kind="unknown_service", location=location, message=message)]
         for line_number in evidence:  # the service's own lines: must exist and belong to it
             problems += [p for p in self.check(location, service, line_number) if p.kind != "unknown_service"]
         for line_number in symptoms:  # lines from OTHER services showing the effect
@@ -67,12 +81,23 @@ class _Facts:
 
 
 def check_incident(incident: ClassifiedIncident, events: list[LogEvent]) -> list[Problem]:
-    """Every candidate service must exist, and every line it cites must be a real line from that service."""
+    """Every candidate must be a service the log knows, with real lines behind it, and a top candidate that logged nothing
+    can only be a tentative answer: nobody has seen its side."""
     facts = _Facts(events)
     problems: list[Problem] = []
     for i, c in enumerate(incident.root_cause_candidates):
         problems += facts.check_suspect(f"root_cause_candidates[{i}]", c.service, c.evidence_lines, c.symptom_lines)
+    if silent := silent_suspect(incident, events):
+        if incident.status == "identified":
+            message = f"'{silent}' logged nothing, so this can only be 'tentative': say in limitations that its logs are missing"
+            problems.append(Problem(kind="unseen_service", location="status", message=message))
     return problems
+
+
+def silent_suspect(incident: ClassifiedIncident, events: list[LogEvent]) -> str | None:
+    """The top candidate, if it has no lines of its own in the log."""
+    top = incident.root_cause_candidates[0].service if incident.root_cause_candidates else None
+    return top if top is not None and all(e.service != top for e in events) else None
 
 
 def check_review(review: SeniorReview, suspects: list[str], events: list[LogEvent]) -> list[Problem]:

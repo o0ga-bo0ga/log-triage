@@ -84,6 +84,15 @@ def test_moved_lines_are_a_caveat(agents: dict[str, object]) -> None:
     assert any("moved from symptoms to evidence" in c and c.endswith(": 4.") for c in report.caveats)
 
 
+def test_a_suspect_that_logged_nothing_is_a_caveat(agents: dict[str, object]) -> None:
+    silent = INCIDENT.model_copy(
+        update={"root_cause_candidates": [INCIDENT.root_cause_candidates[0].model_copy(update={"service": "queue"})]}
+    )
+    agents["classified"] = ClassifyResult(incident=silent, error=None, model_id="m", total_tokens=10, attempts=1)
+    report, _ = flow.triage(LOG)
+    assert any(c.startswith("queue logged nothing") for c in report.caveats)
+
+
 def test_no_diagnosis_means_no_report_and_no_fix_suggestion(agents: dict[str, object]) -> None:
     agents["classified"] = ClassifyResult(incident=None, error="gave up", model_id="m", total_tokens=None, attempts=3)
     report, state = flow.triage(LOG)
