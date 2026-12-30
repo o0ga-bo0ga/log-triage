@@ -37,6 +37,9 @@ How to answer:
   - evidence_lines: line numbers logged BY that service itself.
   - symptom_lines: line numbers logged by OTHER services that show its effect, e.g. "connection reset by <service>".
   Only cite line numbers that appear in the digest. Cite at least one line per candidate.
+  A service that others complain about by name but that logged nothing can be the root cause: it may have crashed, or
+  its logs were lost. If it is your top candidate, leave its evidence_lines empty, cite the complaints as symptom_lines
+  and answer "tentative".
 - category: one of the listed fault types, or "unknown" if none fits.
 - confidence: 0 to 1, how sure you are of the top candidate overall.
 - limitations: what is missing, or what would make this certain.
